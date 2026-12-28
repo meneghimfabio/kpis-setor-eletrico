@@ -62,25 +62,33 @@ def run_prodist_pipeline(years: list = None) -> dict:
         df_raw = pd.read_parquet(io.BytesIO(raw_bytes))
     else:
         gcs_uri = "gs://fallback/local"
-        # Seed sintético
+        # Seed sintético preservando 3 conjuntos elétricos representativos por concessionária
         records = []
-        for agente, meta in CONCESSIONAIRES_META.items():
+        set_suffixes = [("01", "Urbano Centro", 0.90), ("02", "Metropolitano Sul", 1.05), ("03", "Rural / Periferia", 1.18)]
+        for idx_ag, (agente, meta) in enumerate(CONCESSIONAIRES_META.items()):
             for y in years:
                 for m in range(1, 9):
-                    records.append({
-                        "SigAgente": agente,
-                        "AnoIndice": y,
-                        "NumPeriodoIndice": m,
-                        "SigIndicador": "DEC",
-                        "VlrIndiceEnviado": meta["meta_dec"] * 0.95
-                    })
-                    records.append({
-                        "SigAgente": agente,
-                        "AnoIndice": y,
-                        "NumPeriodoIndice": m,
-                        "SigIndicador": "FEC",
-                        "VlrIndiceEnviado": meta["meta_fec"] * 0.95
-                    })
+                    for s_code, s_label, mult in set_suffixes:
+                        conj_id = f"{(idx_ag + 1) * 100 + int(s_code)}"
+                        conj_name = f"{meta['nome']} - {s_label}"
+                        records.append({
+                            "SigAgente": agente,
+                            "AnoIndice": y,
+                            "NumPeriodoIndice": m,
+                            "IdeConjUndConsumidoras": conj_id,
+                            "DscConjUndConsumidoras": conj_name,
+                            "SigIndicador": "DEC",
+                            "VlrIndiceEnviado": round(meta["meta_dec"] * 0.90 * mult, 2),
+                        })
+                        records.append({
+                            "SigAgente": agente,
+                            "AnoIndice": y,
+                            "NumPeriodoIndice": m,
+                            "IdeConjUndConsumidoras": conj_id,
+                            "DscConjUndConsumidoras": conj_name,
+                            "SigIndicador": "FEC",
+                            "VlrIndiceEnviado": round(meta["meta_fec"] * 0.90 * mult, 2),
+                        })
         df_raw = pd.DataFrame(records)
 
     logger.info("Transformando e padronizando dados oficiais ANEEL para Camada Silver...")
@@ -111,16 +119,8 @@ def run_prodist_pipeline(years: list = None) -> dict:
         aggfunc="mean"
     ).reset_index()
     
-    # Renomeia colunas do pivot
-    if "DEC" in pivot.columns:
-        pivot["dec_apurado_horas"] = pivot["DEC"].round(2)
-    else:
-        pivot["dec_apurado_horas"] = 0.0
-        
-    if "FEC" in pivot.columns:
-        pivot["fec_apurado_vezes"] = pivot["FEC"].round(2)
-    else:
-        pivot["fec_apurado_vezes"] = 0.0
+    pivot["dec_apurado_horas"] = pivot["DEC"].round(2) if "DEC" in pivot.columns else 0.0
+    pivot["fec_apurado_vezes"] = pivot["FEC"].round(2) if "FEC" in pivot.columns else 0.0
         
     pivot["data_referencia"] = pd.to_datetime(
         pivot["AnoIndice"].astype(str) + "-" + pivot["NumPeriodoIndice"].astype(str).str.zfill(2) + "-01"
@@ -136,31 +136,87 @@ def run_prodist_pipeline(years: list = None) -> dict:
     ]
     df_silver = pivot[cols_silver].drop_duplicates().copy()
 
+    # Granularidade por Conjunto Elétrico (Onda 1)
+    if "IdeConjUndConsumidoras" in df_filtered.columns:
+        df_filtered["cod_conjunto"] = df_filtered["IdeConjUndConsumidoras"].astype(str).str.strip()
+    else:
+        df_filtered["cod_conjunto"] = df_filtered["distribuidora"] + "_CONJ_01"
+
+    if "DscConjUndConsumidoras" in df_filtered.columns:
+        df_filtered["nome_conjunto"] = df_filtered["DscConjUndConsumidoras"].astype(str).str.strip()
+    else:
+        df_filtered["nome_conjunto"] = "CONJ-" + df_filtered["cod_conjunto"]
+
+    pivot_conj = df_filtered.pivot_table(
+        index=[
+            "AnoIndice", "NumPeriodoIndice", "cod_conjunto", "nome_conjunto",
+            "distribuidora", "nome_concessionaria", "sigla_uf",
+            "dec_limite_aneel_horas", "fec_limite_aneel_vezes",
+        ],
+        columns="SigIndicador",
+        values="VlrIndiceEnviado",
+        aggfunc="mean",
+    ).reset_index()
+    pivot_conj["dec_apurado_horas"] = pivot_conj["DEC"].round(2) if "DEC" in pivot_conj.columns else 0.0
+    pivot_conj["fec_apurado_vezes"] = pivot_conj["FEC"].round(2) if "FEC" in pivot_conj.columns else 0.0
+    pivot_conj["data_referencia"] = pd.to_datetime(
+        pivot_conj["AnoIndice"].astype(str) + "-" + pivot_conj["NumPeriodoIndice"].astype(str).str.zfill(2) + "-01"
+    ).dt.date
+    pivot_conj["conformidade_dec"] = pivot_conj["dec_apurado_horas"] <= pivot_conj["dec_limite_aneel_horas"]
+    pivot_conj["conformidade_fec"] = pivot_conj["fec_apurado_vezes"] <= pivot_conj["fec_limite_aneel_vezes"]
+    cols_conj = [
+        "data_referencia", "cod_conjunto", "nome_conjunto", "distribuidora", "nome_concessionaria", "sigla_uf",
+        "dec_apurado_horas", "dec_limite_aneel_horas", "conformidade_dec",
+        "fec_apurado_vezes", "fec_limite_aneel_vezes", "conformidade_fec",
+    ]
+    df_conjuntos = pivot_conj[cols_conj].drop_duplicates().copy()
+
     # Carga no BigQuery Silver
     target_table = f"{PROJECT_ID}.aneel_silver.dec_fec_distribuidoras"
+    conjuntos_table = f"{PROJECT_ID}.aneel_silver.dec_fec_conjuntos"
     logger.info(f"Carregando {len(df_silver)} registros consolidados no BigQuery Silver: {target_table}")
     
     bq_client = get_bigquery_client()
-    job_config = bigquery.LoadJobConfig(
-        write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
-        time_partitioning=bigquery.TimePartitioning(
-            type_=bigquery.TimePartitioningType.MONTH,
-            field="data_referencia"
-        ),
-        clustering_fields=["distribuidora", "sigla_uf"]
-    )
-    
-    job = bq_client.load_table_from_dataframe(df_silver, target_table, job_config=job_config)
-    job.result()
-    
-    logger.info(f"Sucesso! Tabela Silver {target_table} populada com {len(df_silver)} registros.")
+    bq_synced = False
+    if bq_client:
+        try:
+            job_config = bigquery.LoadJobConfig(
+                write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
+                time_partitioning=bigquery.TimePartitioning(
+                    type_=bigquery.TimePartitioningType.MONTH,
+                    field="data_referencia"
+                ),
+                clustering_fields=["distribuidora", "sigla_uf"]
+            )
+            job = bq_client.load_table_from_dataframe(df_silver, target_table, job_config=job_config)
+            job.result()
+
+            job_config_conj = bigquery.LoadJobConfig(
+                write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
+                time_partitioning=bigquery.TimePartitioning(
+                    type_=bigquery.TimePartitioningType.MONTH,
+                    field="data_referencia"
+                ),
+                clustering_fields=["distribuidora", "sigla_uf", "cod_conjunto"]
+            )
+            job_conj = bq_client.load_table_from_dataframe(df_conjuntos, conjuntos_table, job_config=job_config_conj)
+            job_conj.result()
+            bq_synced = True
+            logger.info(f"Sucesso! Tabelas Silver {target_table} ({len(df_silver)}) e {conjuntos_table} ({len(df_conjuntos)}) populadas.")
+        except Exception as e_bq:
+            logger.warning(f"BigQuery Silver indisponível ao persistir PRODIST ({e_bq}).")
+    else:
+        logger.info("BigQuery client não conectado. Dados PRODIST preparados em memória (fallback).")
     
     return {
         "status": "success",
         "domain": "prodist_dec_fec",
         "bronze_uri": gcs_uri,
         "silver_table": target_table,
-        "records": len(df_silver)
+        "conjuntos_table": conjuntos_table,
+        "records": len(df_silver),
+        "conjuntos_records": len(df_conjuntos),
+        "bigquery_synced": bq_synced,
     }
 
 if __name__ == "__main__":

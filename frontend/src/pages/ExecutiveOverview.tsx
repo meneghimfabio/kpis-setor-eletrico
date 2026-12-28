@@ -3,7 +3,7 @@ import { StatCard } from '../components/common/StatCard';
 import { Badge } from '../components/common/Badge';
 import { BrazilSubsystemsMap } from '../components/map/BrazilSubsystemsMap';
 import { apiService } from '../services/api';
-import type { ExecutiveSummary, SubsystemId } from '../types';
+import type { ExecutiveSummary, SubsystemId, WeatherRadarOverview } from '../types';
 import {
   Activity,
   Zap,
@@ -28,12 +28,19 @@ export const ExecutiveOverview: React.FC<Props> = ({
   onNavigateTab
 }) => {
   const [data, setData] = useState<ExecutiveSummary | null>(null);
+  const [weatherRadar, setWeatherRadar] = useState<WeatherRadarOverview | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     setLoading(true);
-    apiService.getExecutiveSummary(selectedSubsystem)
-      .then(res => setData(res))
+    Promise.all([
+      apiService.getExecutiveSummary(selectedSubsystem),
+      apiService.getWeatherRadarOverview('SIN', 72).catch(() => null),
+    ])
+      .then(([execRes, wnRes]) => {
+        setData(execRes);
+        setWeatherRadar(wnRes);
+      })
       .catch(err => console.error(err))
       .finally(() => setLoading(false));
   }, [selectedSubsystem]);
@@ -161,6 +168,8 @@ export const ExecutiveOverview: React.FC<Props> = ({
           <BrazilSubsystemsMap
             selectedSubsystem={selectedSubsystem === 'SIN' ? undefined : selectedSubsystem}
             onSelectSubsystem={(sub) => onSelectSubsystem(sub)}
+            weatherSubsystems={weatherRadar?.subsystems_summary}
+            weatherInitTime={weatherRadar?.init_time}
           />
         </div>
 

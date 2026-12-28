@@ -18,11 +18,20 @@ dist/
 .npm
 .eslintcache
 
+# Variáveis de Ambiente e Segredos
+.env
+.env.*
+!.env.example
+
 # GCP & Cloud
 .gcloud/
 client_secrets.json
 credentials.json
+*service-account*.json
+*service_account*.json
 *.key
+*.pem
+*.p12
 
 # OS & IDE
 .DS_Store

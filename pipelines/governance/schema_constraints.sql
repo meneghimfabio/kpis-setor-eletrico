@@ -81,3 +81,64 @@ ALTER TABLE `kpisetoreletrico.gold_kpis.kpi_ccee_mercado_resumo`
   ADD CONSTRAINT fk_ccee_sin_subsistema
   FOREIGN KEY (subsistema) 
   REFERENCES `kpisetoreletrico.gold_kpis.kpi_sin_operacao_resumo`(subsistema) NOT ENFORCED;
+
+-- ------------------------------------------------------------------------------
+-- 4. CONSTRAINTS ONDA 1: WEATHERNEXT 3 SILVER & GOLD CLIMATICO
+-- ------------------------------------------------------------------------------
+
+ALTER TABLE `kpisetoreletrico.weathernext_silver.previsao_horaria_br`
+  ADD PRIMARY KEY (polo_id, forecast_time) NOT ENFORCED;
+
+ALTER TABLE `kpisetoreletrico.gold_kpis.kpi_clima_risco_distribuicao`
+  ADD PRIMARY KEY (distribuidora) NOT ENFORCED;
+
+ALTER TABLE `kpisetoreletrico.gold_kpis.kpi_clima_mmgd_carga_liquida`
+  ADD PRIMARY KEY (subsistema, forecast_time) NOT ENFORCED;
+
+ALTER TABLE `kpisetoreletrico.gold_kpis.kpi_alertas_climaticos_preditivos`
+  ADD PRIMARY KEY (id) NOT ENFORCED;
+
+ALTER TABLE `kpisetoreletrico.gold_kpis.kpi_clima_risco_distribuicao`
+  ADD CONSTRAINT fk_clima_risco_dec_fec
+  FOREIGN KEY (distribuidora)
+  REFERENCES `kpisetoreletrico.gold_kpis.kpi_dec_fec_conformidade`(distribuidora) NOT ENFORCED;
+
+-- ------------------------------------------------------------------------------
+-- 5. CONSTRAINTS ONDA 2: SIGA, HIDROLOGIA BACIAS, CURTAILMENT & SATI
+-- ------------------------------------------------------------------------------
+
+ALTER TABLE `kpisetoreletrico.aneel_silver.usinas_siga_geo`
+  ADD PRIMARY KEY (cod_ceg, nome_usina) NOT ENFORCED;
+
+ALTER TABLE `kpisetoreletrico.operacao_sin.ena_bacias_diario`
+  ADD PRIMARY KEY (bacia_id, data_referencia) NOT ENFORCED;
+
+ALTER TABLE `kpisetoreletrico.gold_kpis.kpi_previsao_renovavel_curtailment`
+  ADD PRIMARY KEY (complexo_id) NOT ENFORCED;
+
+ALTER TABLE `kpisetoreletrico.gold_kpis.kpi_hidrologia_bacias_weathernext`
+  ADD PRIMARY KEY (bacia_id) NOT ENFORCED;
+
+ALTER TABLE `kpisetoreletrico.gold_kpis.kpi_sati_stress_climatico_referencia`
+  ADD PRIMARY KEY (subsistema) NOT ENFORCED;
+
+ALTER TABLE `kpisetoreletrico.gold_kpis.kpi_sati_stress_climatico_referencia`
+  ADD CONSTRAINT fk_sati_sin_subsistema
+  FOREIGN KEY (subsistema)
+  REFERENCES `kpisetoreletrico.gold_kpis.kpi_sin_operacao_resumo`(subsistema) NOT ENFORCED;
+
+-- ------------------------------------------------------------------------------
+-- 6. CONSTRAINTS ONDA 3: MODELOS BIGQUERY ML (IMPACTO CLIMATICO DEC & CARGA LIQUIDA)
+-- ------------------------------------------------------------------------------
+
+ALTER TABLE `kpisetoreletrico.gold_kpis.kpi_bqml_modelos_metricas`
+  ADD PRIMARY KEY (model_name) NOT ENFORCED;
+
+ALTER TABLE `kpisetoreletrico.gold_kpis.kpi_bqml_feature_importance`
+  ADD PRIMARY KEY (model_name, feature) NOT ENFORCED;
+
+ALTER TABLE `kpisetoreletrico.gold_kpis.kpi_bqml_previsao_dec_clima`
+  ADD PRIMARY KEY (distribuidora) NOT ENFORCED;
+
+ALTER TABLE `kpisetoreletrico.gold_kpis.kpi_bqml_previsao_carga_liquida`
+  ADD PRIMARY KEY (subsistema, forecast_time) NOT ENFORCED;

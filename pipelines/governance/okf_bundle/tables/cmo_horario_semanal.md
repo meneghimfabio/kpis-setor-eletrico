@@ -7,10 +7,10 @@ tags: [operacao_sin, cmo_horario_semanal, governado, producao]
 status: stable
 generated:
   by: agent/gcp_knowledge_catalog
-  at: 2026-10-02T20:30:20Z
+  at: 2026-12-28T13:12:37Z
 verified:
   by: human:engenharia.dados@empresa.com.br
-  at: 2026-10-02T20:30:20Z
+  at: 2026-12-28T13:12:37Z
 ---
 
 # Tabela: `cmo_horario_semanal`

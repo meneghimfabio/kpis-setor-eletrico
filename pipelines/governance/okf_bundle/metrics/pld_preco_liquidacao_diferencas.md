@@ -6,10 +6,10 @@ tags: [metrica-regulatoria, ccee-e-aneel]
 status: stable
 generated:
   by: agent/gcp_knowledge_catalog
-  at: 2026-10-02T20:30:20Z
+  at: 2026-12-28T13:12:37Z
 verified:
   by: process:regulacao-setorial
-  at: 2026-10-02T20:30:20Z
+  at: 2026-12-28T13:12:37Z
 ---
 
 # Métrica: Preço de Liquidação das Diferenças (PLD)

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Sidebar } from './components/layout/Sidebar';
 import type { TabKey } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
@@ -11,14 +11,30 @@ import { DistributionQuality } from './pages/DistributionQuality';
 import { LossesMmgd } from './pages/LossesMmgd';
 import { CustomerService } from './pages/CustomerService';
 import { FinancialProret } from './pages/FinancialProret';
+import { WeatherRadar } from './pages/WeatherRadar';
+import { GenerationHydroSati } from './pages/GenerationHydroSati';
+import { ExecutiveCopilot } from './pages/ExecutiveCopilot';
 import { AlertsCenter } from './pages/AlertsCenter';
 import { ProjectStory } from './pages/ProjectStory';
+import { apiService } from './services/api';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('executive');
   const [selectedSubsystem, setSelectedSubsystem] = useState<SubsystemId>('SIN');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [alertCount, setAlertCount] = useState<number>(5);
+
+  useEffect(() => {
+    apiService
+      .getAlerts()
+      .then((res) => {
+        if (typeof res?.total === 'number') {
+          setAlertCount(res.total);
+        }
+      })
+      .catch(() => {});
+  }, [refreshKey]);
 
   const handleRefresh = () => {
     setIsRefreshing(true);
@@ -34,7 +50,7 @@ export function App() {
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        alertCount={5}
+        alertCount={alertCount}
       />
 
       {/* Main Content Area */}
@@ -55,12 +71,21 @@ export function App() {
             />
           )}
           {activeTab === 'sin' && <SinOperation selectedSubsystem={selectedSubsystem} />}
-          {activeTab === 'ccee' && <CceeMarket selectedSubsystem={selectedSubsystem} />}
+          {activeTab === 'ccee' && (
+            <CceeMarket selectedSubsystem={selectedSubsystem} onNavigateTab={setActiveTab} />
+          )}
           {activeTab === 'transmissao' && <Transmission />}
           {activeTab === 'distribuicao' && <DistributionQuality selectedSubsystem={selectedSubsystem} />}
           {activeTab === 'perdas_mmgd' && <LossesMmgd selectedSubsystem={selectedSubsystem} />}
           {activeTab === 'atendimento' && <CustomerService />}
           {activeTab === 'financeiro_proret' && <FinancialProret />}
+          {activeTab === 'weather_radar' && <WeatherRadar selectedSubsystem={selectedSubsystem} />}
+          {activeTab === 'generation_hydro_sati' && (
+            <GenerationHydroSati selectedSubsystem={selectedSubsystem} />
+          )}
+          {activeTab === 'executive_copilot' && (
+            <ExecutiveCopilot selectedSubsystem={selectedSubsystem} />
+          )}
           {activeTab === 'alerts' && <AlertsCenter />}
           {activeTab === 'project_story' && <ProjectStory onNavigateTab={setActiveTab} />}
         </main>

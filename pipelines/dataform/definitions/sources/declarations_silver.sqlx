@@ -85,3 +85,59 @@ config {
   name: "cvm_dre_empresas",
   description: "Demonstrações financeiras auditadas (DFP/ITR CVM) das 8 maiores companhias abertas de energia"
 }
+
+config {
+  type: "declaration",
+  database: "kpisetoreletrico",
+  schema: "aneel_silver",
+  name: "dec_fec_conjuntos",
+  description: "Indicadores de continuidade coletiva (DEC e FEC) preservados por conjunto elétrico da ANEEL (PRODIST)"
+}
+
+config {
+  type: "declaration",
+  database: "kpisetoreletrico",
+  schema: "aneel_silver",
+  name: "mmgd_municipios",
+  description: "Micro e minigeração distribuída (MMGD) preservada por município IBGE e coordenadas geográficas"
+}
+
+config {
+  type: "declaration",
+  database: "kpisetoreletrico",
+  schema: "weathernext_silver",
+  name: "previsao_horaria_br",
+  description: "Previsão probabilística horária WeatherNext 3 (0.1° ~11 km) para os polos do setor elétrico brasileiro"
+}
+
+config {
+  type: "declaration",
+  database: "kpisetoreletrico",
+  schema: "weathernext_silver",
+  name: "previsao_estacoes_5km_br",
+  description: "Previsão horária de alta resolução WeatherNext 3 (0.05° ~5 km) de temperatura e ponto de orvalho"
+}
+
+config {
+  type: "declaration",
+  database: "kpisetoreletrico",
+  schema: "aneel_silver",
+  name: "usinas_siga_geo",
+  description: "Parque gerador brasileiro georreferenciado (EOL, UFV, UHE, UTE, PCH) extraído do SIGA/ANEEL"
+}
+
+config {
+  type: "declaration",
+  database: "kpisetoreletrico",
+  schema: "operacao_sin",
+  name: "ena_bacias_diario",
+  description: "Energia Natural Afluente (ENA MWmed e % MLT) diária por Bacia Hidrográfica (ONS Open Data)"
+}
+
+config {
+  type: "declaration",
+  database: "kpisetoreletrico",
+  schema: "operacao_sin",
+  name: "balanco_geracao_fonte",
+  description: "Balanço verificado de geração por fonte (Hidráulica, Térmica, Eólica, Solar) e carga por subsistema (ONS)"
+}

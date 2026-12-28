@@ -1,0 +1,58 @@
+config {
+  type: "table",
+  schema: "gold_kpis",
+  name: "kpi_alertas_climaticos_preditivos",
+  description: "Feed consolidado de alertas climáticos preditivos (D+1h a D+7d) gerados pelo cruzamento WeatherNext 3 com ativos regulatórios ANEEL.",
+  tags: ["gold", "weathernext3", "alertas", "bi_engine"]
+}
+
+WITH dist_alerts AS (
+  SELECT
+    CONCAT("ALT-WN3-DIST-", distribuidora) AS id,
+    nivel_alerta AS nivel,
+    "Clima / Distribuição (WeatherNext 3)" AS modulo,
+    CONCAT("Risco Climático ", UPPER(nivel_alerta), " (D+72h) — ", nome_concessionaria, " (", sigla_uf, ")") AS titulo,
+    CONCAT(
+      "WeatherNext 3 (P90) projeta rajadas de ", CAST(vento_10m_pico_p90_kmh AS STRING), " km/h e chuva de ",
+      CAST(chuva_acum_72h_p90_mm AS STRING), " mm/72h. Exposição estimada de +",
+      CAST(exposicao_dec_adicional_horas AS STRING), "h no DEC (pressão de +",
+      CAST(impacto_componente_q_estimado_pct AS STRING), "% no Componente Q)."
+    ) AS descricao,
+    FORMAT_DATE("%Y-%m-%d", DATE(init_time)) AS data_evento,
+    "climatico" AS origem,
+    72 AS horizonte_horas,
+    subsistema,
+    "P90" AS probabilidade_referencia
+  FROM
+    `${ref("gold_kpis", "kpi_clima_risco_distribuicao")}`
+  WHERE
+    nivel_alerta IN ("critico", "alerta")
+),
+heat_alerts AS (
+  SELECT
+    CONCAT("ALT-WN3-MMGD-", subsistema) AS id,
+    "alerta" AS nivel,
+    "Clima / MMGD & Carga (WeatherNext 3 5km)" AS modulo,
+    CONCAT("Onda de Calor 5km (", CAST(ROUND(MAX(temp_max_5km_p90_c), 1) AS STRING), "°C P90) no Subsistema ", subsistema) AS titulo,
+    CONCAT(
+      "Estações 0.05° indicam pico térmico de ", CAST(ROUND(MAX(temp_max_5km_p90_c), 1) AS STRING),
+      "°C (sensação ", CAST(ROUND(MAX(indice_calor_5km_c), 1) AS STRING),
+      "°C). Risco de rampa vespertina de carga líquida (17h-21h)."
+    ) AS descricao,
+    FORMAT_DATE("%Y-%m-%d", DATE(MAX(init_time))) AS data_evento,
+    "climatico" AS origem,
+    72 AS horizonte_horas,
+    subsistema,
+    "P90" AS probabilidade_referencia
+  FROM
+    `${ref("gold_kpis", "kpi_clima_mmgd_carga_liquida")}`
+  WHERE
+    lead_hours <= 72
+  GROUP BY
+    subsistema
+  HAVING
+    MAX(temp_max_5km_p90_c) >= 35.0
+)
+SELECT * FROM dist_alerts
+UNION ALL
+SELECT * FROM heat_alerts

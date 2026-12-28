@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { SubsystemId } from '../../types';
+import type { SubsystemId, WeatherSubsystemSummary } from '../../types';
 
 interface SubsystemData {
   id: SubsystemId;
@@ -21,20 +21,39 @@ const SUBSYSTEM_INFO: Record<string, SubsystemData> = {
 interface BrazilMapProps {
   selectedSubsystem?: SubsystemId;
   onSelectSubsystem?: (id: SubsystemId) => void;
+  weatherSubsystems?: Record<string, WeatherSubsystemSummary>;
+  weatherInitTime?: string;
 }
 
 export const BrazilSubsystemsMap: React.FC<BrazilMapProps> = ({
   selectedSubsystem,
-  onSelectSubsystem
+  onSelectSubsystem,
+  weatherSubsystems,
+  weatherInitTime,
 }) => {
   const [hovered, setHovered] = useState<SubsystemId | null>(null);
+  const [layerMode, setLayerMode] = useState<'operacao' | 'clima'>('operacao');
 
   const activeId = hovered || selectedSubsystem || 'SE_CO';
   const activeData = SUBSYSTEM_INFO[activeId] || SUBSYSTEM_INFO.SE_CO;
+  const activeWeather = weatherSubsystems?.[activeId];
 
   const getColor = (id: SubsystemId) => {
     const isSelected = selectedSubsystem === id;
     const isHovered = hovered === id;
+
+    if (layerMode === 'clima' && weatherSubsystems?.[id]) {
+      const nivel = weatherSubsystems[id].nivel_alerta;
+      if (isSelected || isHovered) {
+        if (nivel === 'critico') return '#DC2626';
+        if (nivel === 'alerta') return '#D97706';
+        return '#059669';
+      }
+      if (nivel === 'critico') return '#FCA5A5';
+      if (nivel === 'alerta') return '#FCD34D';
+      return '#6EE7B7';
+    }
+
     if (isSelected || isHovered) return '#2563EB';
 
     switch (id) {
@@ -48,16 +67,34 @@ export const BrazilSubsystemsMap: React.FC<BrazilMapProps> = ({
 
   return (
     <div className="bg-white rounded-xl border border-slate-200/80 p-5 shadow-sm">
-      <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 border-b border-slate-100 pb-3">
         <div>
           <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">Topologia e Subsistemas do SIN</h3>
-          <p className="text-xs text-slate-500">Passe o cursor ou clique para inspecionar métricas do subsistema</p>
+          <p className="text-xs text-slate-500">
+            {layerMode === 'clima'
+              ? `Camada WeatherNext 3 (72h P90)${weatherInitTime ? ` • Init ${weatherInitTime.slice(0, 16).replace('T', ' ')}Z` : ''}`
+              : 'Passe o cursor ou clique para inspecionar métricas do subsistema'}
+          </p>
         </div>
-        <div className="flex items-center space-x-2 text-xs">
-          <span className="flex items-center"><span className="w-2.5 h-2.5 rounded-full bg-blue-500 inline-block mr-1"></span> SE/CO</span>
-          <span className="flex items-center"><span className="w-2.5 h-2.5 rounded-full bg-blue-400 inline-block mr-1"></span> Sul</span>
-          <span className="flex items-center"><span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block mr-1"></span> Nordeste</span>
-          <span className="flex items-center"><span className="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block mr-1"></span> Norte</span>
+        <div className="flex items-center space-x-1 bg-slate-100 p-1 rounded-lg border border-slate-200 text-[11px] shrink-0">
+          <button
+            type="button"
+            onClick={() => setLayerMode('operacao')}
+            className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+              layerMode === 'operacao' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Operação SIN
+          </button>
+          <button
+            type="button"
+            onClick={() => setLayerMode('clima')}
+            className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+              layerMode === 'clima' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Radar WeatherNext 3 (72h)
+          </button>
         </div>
       </div>
 
@@ -130,24 +167,59 @@ export const BrazilSubsystemsMap: React.FC<BrazilMapProps> = ({
             </span>
           </div>
 
-          <div className="space-y-3 text-xs">
-            <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
-              <span className="text-slate-600 font-medium">Energia Armazenada (EAR):</span>
-              <span className="text-slate-900 font-bold text-sm">{activeData.ear_pct}%</span>
+          {layerMode === 'clima' && activeWeather ? (
+            <div className="space-y-2.5 text-xs">
+              <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
+                <span className="text-slate-600 font-medium">Rajada Vento 10m (P90):</span>
+                <span className="text-slate-900 font-bold text-sm">{activeWeather.vento_10m_p90_kmh} km/h</span>
+              </div>
+              <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
+                <span className="text-slate-600 font-medium">Vento Eólico 100m (P90):</span>
+                <span className="text-slate-900 font-bold text-sm">{activeWeather.vento_100m_p90_kmh} km/h</span>
+              </div>
+              <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
+                <span className="text-slate-600 font-medium">Chuva Acum. 72h (P90):</span>
+                <span className="text-slate-900 font-bold text-sm">{activeWeather.chuva_72h_p90_mm} mm</span>
+              </div>
+              <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
+                <span className="text-slate-600 font-medium">Temp Máx 5km / Solar P50:</span>
+                <span className="text-slate-900 font-bold text-sm">
+                  {activeWeather.temp_max_5km_p90_c}°C • {activeWeather.irradiancia_pico_p50_wm2} W/m²
+                </span>
+              </div>
+              <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
+                <span className="text-slate-600 font-medium">Severidade Climática:</span>
+                <span className={`font-semibold ${
+                  activeWeather.nivel_alerta === 'critico'
+                    ? 'text-rose-700'
+                    : activeWeather.nivel_alerta === 'alerta'
+                    ? 'text-amber-700'
+                    : 'text-emerald-700'
+                }`}>
+                  {activeWeather.status_climatico}
+                </span>
+              </div>
             </div>
-            <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
-              <span className="text-slate-600 font-medium">Custo Marginal Operação (CMO):</span>
-              <span className="text-slate-900 font-bold text-sm">R$ {activeData.cmo.toFixed(2)}/MWh</span>
+          ) : (
+            <div className="space-y-3 text-xs">
+              <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
+                <span className="text-slate-600 font-medium">Energia Armazenada (EAR):</span>
+                <span className="text-slate-900 font-bold text-sm">{activeData.ear_pct}%</span>
+              </div>
+              <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
+                <span className="text-slate-600 font-medium">Custo Marginal Operação (CMO):</span>
+                <span className="text-slate-900 font-bold text-sm">R$ {activeData.cmo.toFixed(2)}/MWh</span>
+              </div>
+              <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
+                <span className="text-slate-600 font-medium">Preço Liquidação Diferenças (PLD):</span>
+                <span className="text-slate-900 font-bold text-sm">R$ {activeData.pld.toFixed(2)}/MWh</span>
+              </div>
+              <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
+                <span className="text-slate-600 font-medium">Status Operativo:</span>
+                <span className="font-semibold text-emerald-700">{activeData.status}</span>
+              </div>
             </div>
-            <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
-              <span className="text-slate-600 font-medium">Preço Liquidação Diferenças (PLD):</span>
-              <span className="text-slate-900 font-bold text-sm">R$ {activeData.pld.toFixed(2)}/MWh</span>
-            </div>
-            <div className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
-              <span className="text-slate-600 font-medium">Status Operativo:</span>
-              <span className="font-semibold text-emerald-700">{activeData.status}</span>
-            </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

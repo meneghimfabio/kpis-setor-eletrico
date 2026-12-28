@@ -1,0 +1,56 @@
+config {
+  type: "table",
+  schema: "gold_kpis",
+  name: "kpi_clima_mmgd_carga_liquida",
+  description: "Previsão horária probabilística de geração solar MMGD (P10/P50/P90) e estresse térmico de 5 km (WeatherNext 3 0.05°) por subsistema do SIN.",
+  tags: ["gold", "weathernext3", "mmgd", "bi_engine"]
+}
+
+WITH mmgd_sub AS (
+  SELECT
+    subsistema,
+    SUM(potencia_instalada_mw) AS potencia_instalada_mw
+  FROM
+    `${ref("gold_kpis", "kpi_mmgd_expansao_uf")}`
+  GROUP BY
+    subsistema
+),
+clima_sub AS (
+  SELECT
+    w.subsistema,
+    w.init_time,
+    w.forecast_time,
+    w.lead_hours,
+    w.irradiancia_solar_p10_wm2,
+    w.irradiancia_solar_p50_wm2,
+    w.irradiancia_solar_p90_wm2,
+    w.vento_100m_p90_kmh,
+    COALESCE(s.temp_5km_p90_c, w.temp_2m_p90_c) AS temp_max_5km_p90_c,
+    COALESCE(s.indice_calor_5km_p90_c, w.temp_2m_p90_c) AS indice_calor_5km_c
+  FROM
+    `${ref("weathernext_silver", "previsao_horaria_br")}` w
+  LEFT JOIN
+    `${ref("weathernext_silver", "previsao_estacoes_5km_br")}` s
+    ON w.polo_id = s.polo_id AND w.forecast_time = s.forecast_time
+  WHERE
+    w.polo_id LIKE "SUB-%"
+)
+SELECT
+  c.subsistema,
+  c.init_time,
+  c.forecast_time,
+  c.lead_hours,
+  ROUND(COALESCE(m.potencia_instalada_mw, 5000.0), 2) AS potencia_mmgd_instalada_mw,
+  ROUND(COALESCE(m.potencia_instalada_mw, 5000.0) * (LEAST(1200.0, GREATEST(0.0, c.irradiancia_solar_p10_wm2)) / 1000.0) * 0.78, 1) AS mmgd_geracao_p10_mw,
+  ROUND(COALESCE(m.potencia_instalada_mw, 5000.0) * (LEAST(1200.0, GREATEST(0.0, c.irradiancia_solar_p50_wm2)) / 1000.0) * 0.78, 1) AS mmgd_geracao_p50_mw,
+  ROUND(COALESCE(m.potencia_instalada_mw, 5000.0) * (LEAST(1200.0, GREATEST(0.0, c.irradiancia_solar_p90_wm2)) / 1000.0) * 0.78, 1) AS mmgd_geracao_p90_mw,
+  ROUND(c.temp_max_5km_p90_c, 1) AS temp_max_5km_p90_c,
+  ROUND(c.indice_calor_5km_c, 1) AS indice_calor_5km_c,
+  ROUND(c.vento_100m_p90_kmh, 1) AS vento_100m_p90_kmh,
+  (c.temp_max_5km_p90_c >= 33.5 AND EXTRACT(HOUR FROM DATETIME(c.forecast_time, "America/Sao_Paulo")) BETWEEN 16 AND 21) AS risco_rampa_vespertina
+FROM
+  clima_sub c
+LEFT JOIN
+  mmgd_sub m ON c.subsistema = m.subsistema
+ORDER BY
+  c.forecast_time ASC, c.subsistema ASC

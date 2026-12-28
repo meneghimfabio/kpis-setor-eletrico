@@ -1,0 +1,32 @@
+config {
+  type: "table",
+  schema: "gold_kpis",
+  name: "kpi_sati_stress_climatico_referencia",
+  description: "Parâmetros de estresse climático (P10/P50/P90) derivados do WeatherNext 3, CCEE PLD e ONS EAR para calibração determinística do Agente SATI.",
+  tags: ["gold", "sati", "ccee", "weathernext3", "bi_engine"]
+}
+
+WITH thermal_5km AS (
+  SELECT
+    subsistema,
+    MAX(init_time) AS weather_init_time,
+    ROUND(MAX(CASE WHEN lead_hours <= 72 THEN temp_5km_p90_c END), 1) AS temp_max_5km_p90_c
+  FROM `${ref("weathernext_silver", "previsao_estacoes_5km_br")}`
+  GROUP BY subsistema
+)
+SELECT
+  s.subsistema,
+  ROUND(COALESCE(c.pld_rs_mwh, 69.0), 2) AS pld_base_rs_mwh,
+  ROUND(s.ear_percentual, 2) AS ear_percentual,
+  COALESCE(t.temp_max_5km_p90_c, 34.0) AS temp_max_5km_p90_c,
+  CASE WHEN s.subsistema IN ("NE", "S") THEN 0.72 ELSE 0.78 END AS fator_geracao_p10,
+  1.00 AS fator_geracao_p50,
+  1.18 AS fator_geracao_p90,
+  ROUND(1.0 + GREATEST(0.0, (COALESCE(t.temp_max_5km_p90_c, 34.0) - 28.0) * 0.015), 3) AS fator_carga_p90,
+  1.35 AS fator_pld_p10,
+  CASE WHEN COALESCE(t.temp_max_5km_p90_c, 34.0) >= 35.0 THEN 1.85 ELSE 1.55 END AS fator_pld_p90,
+  t.weather_init_time
+FROM `${ref("gold_kpis", "kpi_sin_operacao_resumo")}` s
+LEFT JOIN `${ref("gold_kpis", "kpi_ccee_mercado_resumo")}` c ON s.subsistema = c.subsistema
+LEFT JOIN thermal_5km t ON s.subsistema = t.subsistema
+ORDER BY s.subsistema ASC

@@ -140,8 +140,36 @@ create_or_update_job \
     "/api/v1/ingestion/datalake/comercial/run" \
     "Atualização mensal da qualidade do atendimento comercial, canais e cumprimento de SLAs da REN 1.000/2021 da ANEEL"
 
+# 4.11 WeatherNext 3 Radar Climático Brasil (A cada 6 horas)
+create_or_update_job \
+    "weathernext3-radar-6h" \
+    "0 */6 * * *" \
+    "/api/v1/ingestion/datalake/weathernext/run" \
+    "Extração horária do recorte Brasil WeatherNext 3 (0.1° e 0.05°) para Bronze/Silver e atualização da Camada Gold climática"
+
+# 4.12 ANEEL SIGA Parque Gerador Georreferenciado Semanal (Domingos às 03:00 BRT)
+create_or_update_job \
+    "aneel-siga-semanal" \
+    "0 3 * * 0" \
+    "/api/v1/ingestion/datalake/siga/run" \
+    "Atualização semanal das coordenadas e potências das usinas em operação comercial no SIGA/ANEEL"
+
+# 4.13 ONS Hidrologia por Bacias & Balanço por Fonte Diário (Todos os dias às 05:30 BRT)
+create_or_update_job \
+    "ons-bacias-diario" \
+    "30 5 * * *" \
+    "/api/v1/ingestion/datalake/hidrologia-bacias/run" \
+    "Atualização diária da ENA por bacias hidrográficas e balanço de geração por fonte do ONS + atualização Gold"
+
+# 4.14 Retreinamento Semanal BigQuery ML Climático (Domingos às 04:00 BRT)
+create_or_update_job \
+    "bqml-models-retrain-semanal" \
+    "0 4 * * 0" \
+    "/api/v1/ingestion/datalake/bqml/run" \
+    "Retreinamento semanal dos modelos BigQuery ML (Linear Baseline vs XGBoost) de DEC climático e Carga Líquida"
+
 echo ""
-echo "=== Todos os 10 Jobs do Cloud Scheduler foram configurados com sucesso! ==="
+echo "=== Base de 10 Jobs do Cloud Scheduler foram configurados com sucesso! (+ Jobs Onda 1/2/3: Total 14) ==="
 echo "Para listar todos os agendamentos ativos:"
 echo "gcloud scheduler jobs list --location=$REGION --project=$PROJECT_ID"
 echo ""

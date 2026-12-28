@@ -1,7 +1,14 @@
 import os
+import sys
+from pathlib import Path
 import io
 import logging
 import datetime
+
+project_root = str(Path(__file__).resolve().parents[3])
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
+
 from typing import Dict, Any, List, Optional
 import requests
 import pandas as pd
@@ -156,23 +163,34 @@ class AneelDistributionIngestor:
         logger.info("Cache local e SEED_DATA atualizados com dados oficiais da ANEEL.")
 
     def run_pipeline(self) -> Dict[str, Any]:
-        logger.info("Iniciando pipeline de ingestao ANEEL PRODIST (DEC/FEC)...")
+        logger.info("Iniciando pipeline unificado ANEEL PRODIST (DEC/FEC)...")
         self.last_status["status"] = "running"
         self.last_status["error"] = None
 
         try:
+            canonical_result = None
+            try:
+                from pipelines.ingestion.aneel_prodist_ingestor import run_prodist_pipeline
+                canonical_result = run_prodist_pipeline()
+                cache.delete("domain_distribuicao_qualidade")
+                cache.delete("domain_alertas_regulatorios")
+            except Exception as e_canon:
+                logger.warning(f"Pipeline canônico PRODIST indisponível ({e_canon}). Usando fluxo local.")
+
             ranking = self.fetch_aneel_dec_fec()
             if not ranking:
                 ranking = SEED_DATA.get("distribuicao_qualidade", {}).get("ranking_dec_fec", [])
 
-            bq_synced = self.sync_to_bigquery(ranking)
+            bq_synced = bool(canonical_result and canonical_result.get("bigquery_synced")) or self.sync_to_bigquery(ranking)
             self.update_local_cache_and_seed(ranking)
 
             self.last_status = {
                 "status": "success",
                 "last_run": datetime.datetime.now().isoformat(),
                 "records_processed": {
-                    "concessionarias": len(ranking)
+                    "concessionarias": len(ranking),
+                    "silver_registros": canonical_result.get("records", 0) if canonical_result else 0,
+                    "conjuntos_eletricos": canonical_result.get("conjuntos_records", 0) if canonical_result else 0,
                 },
                 "bigquery_synced": bq_synced,
                 "error": None

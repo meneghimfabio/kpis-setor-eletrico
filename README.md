@@ -25,7 +25,7 @@ A aplicação entrega uma interface responsiva e moderna desenvolvida em **React
 
 ## 🏛️ Arquitetura da Solução
 
-> 📐 **Diagrama de Arquitetura Oficial no Draw.io:** O diagrama completo em formato editável está disponível em [`docs/architecture.drawio`](docs/architecture.drawio). A documentação detalhada de cada bloco e matriz IAM está em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+> 📐 **Diagrama de Arquitetura Oficial no Draw.io:** O diagrama completo em formato editável está disponível em [`docs/architecture.drawio`](docs/architecture.drawio). A documentação detalhada de cada bloco e matriz IAM está em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), e o guia completo de passagem de conhecimento das **Ondas 1, 2 e 3 (WeatherNext 3, SATI, BigQuery ML & Copiloto OKF)** está em [`docs/HANDOVER_PASSAGEM_CONHECIMENTO.md`](docs/HANDOVER_PASSAGEM_CONHECIMENTO.md).
 
 ```mermaid
 flowchart TD

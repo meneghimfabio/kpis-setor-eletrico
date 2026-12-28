@@ -17,9 +17,13 @@ import type { SubsystemId } from '../types';
 
 interface CceeMarketProps {
   selectedSubsystem?: SubsystemId;
+  onNavigateTab?: (tab: 'generation_hydro_sati') => void;
 }
 
-export const CceeMarket: React.FC<CceeMarketProps> = ({ selectedSubsystem = 'SIN' }) => {
+export const CceeMarket: React.FC<CceeMarketProps> = ({
+  selectedSubsystem = 'SIN',
+  onNavigateTab,
+}) => {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -196,6 +200,11 @@ export const CceeMarket: React.FC<CceeMarketProps> = ({ selectedSubsystem = 'SIN
                     <span className="flex items-center">
                       {c.fonte === 'Eólica' ? <Wind className="w-3.5 h-3.5 mr-1 text-blue-600" /> : <Sun className="w-3.5 h-3.5 mr-1 text-amber-500" />}
                       {c.fonte} ({c.subsistema})
+                      {c.cod_razao_principal && (
+                        <span className="ml-2 px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px]">
+                          {c.cod_razao_principal}
+                        </span>
+                      )}
                     </span>
                     <Badge variant="critico">{c.taxa_curtailment_pct}% cortada</Badge>
                   </div>
@@ -209,6 +218,15 @@ export const CceeMarket: React.FC<CceeMarketProps> = ({ selectedSubsystem = 'SIN
                 </div>
               ))}
             </div>
+            {onNavigateTab && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('generation_hydro_sati')}
+                className="mt-4 w-full rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-2 text-xs font-bold text-blue-800 transition-colors"
+              >
+                Abrir Previsão P10/P50/P90 &amp; Stress-Test Agente SATI →
+              </button>
+            )}
           </div>
         </div>
       </div>

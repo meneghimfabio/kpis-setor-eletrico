@@ -1,7 +1,14 @@
 import os
+import sys
+from pathlib import Path
 import io
 import logging
 import datetime
+
+project_root = str(Path(__file__).resolve().parents[3])
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
+
 from typing import Dict, Any, List, Optional
 import requests
 import pandas as pd
@@ -109,11 +116,19 @@ class AneelPerdasMmgdIngestor:
         logger.info("Cache local e SEED_DATA atualizados com dados oficiais de Perdas & MMGD da ANEEL.")
 
     def run_pipeline(self) -> Dict[str, Any]:
-        logger.info("Iniciando pipeline de ingestao ANEEL Perdas & MMGD...")
+        logger.info("Iniciando pipeline unificado ANEEL Perdas & MMGD...")
         self.last_status["status"] = "running"
         self.last_status["error"] = None
 
         try:
+            canonical_result = None
+            try:
+                from pipelines.ingestion.aneel_mmgd_ingestor import run_mmgd_pipeline
+                canonical_result = run_mmgd_pipeline()
+                cache.delete("domain_perdas_mmgd")
+            except Exception as e_canon:
+                logger.warning(f"Pipeline canônico MMGD indisponível ({e_canon}). Usando fluxo local.")
+
             balanco = self.fetch_balanco_e_perdas()
             mmgd = self.fetch_mmgd_statistics()
             pdd = self.fetch_pdd_inadimplencia()
@@ -126,7 +141,7 @@ class AneelPerdasMmgdIngestor:
                 "inadimplencia_pdd": pdd
             }
 
-            bq_synced = self.sync_to_bigquery(payload)
+            bq_synced = bool(canonical_result and canonical_result.get("bigquery_synced")) or self.sync_to_bigquery(payload)
             self.update_local_cache_and_seed(payload)
 
             self.last_status = {
@@ -135,7 +150,8 @@ class AneelPerdasMmgdIngestor:
                 "records_processed": {
                     "distribuidoras_perdas": len(balanco["perdas_por_distribuidora"]),
                     "ufs_mmgd": len(mmgd["top_ufs_potencia_mw"]),
-                    "distribuidoras_pdd": len(pdd)
+                    "distribuidoras_pdd": len(pdd),
+                    "municipios_mmgd": canonical_result.get("municipios_records", 0) if canonical_result else 0,
                 },
                 "bigquery_synced": bq_synced,
                 "error": None

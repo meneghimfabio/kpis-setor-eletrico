@@ -1,0 +1,15 @@
+# ==============================================================================
+# CODEOWNERS — Painel do Setor Elétrico Brasileiro & Data Lakehouse ANEEL
+# Garante revisão obrigatória do mantenedor principal em todo Pull Request.
+# ==============================================================================
+
+# Mantenedor principal (revisão obrigatória em todo o repositório)
+* @meneghimfabio
+
+# Áreas críticas de infraestrutura, custos FinOps (GCP), segurança e CI/CD
+/pipelines/ @meneghimfabio
+/backend/app/api/routes_ingestion.py @meneghimfabio
+/Dockerfile @meneghimfabio
+/DEPLOYMENT.md @meneghimfabio
+/SECURITY.md @meneghimfabio
+/.github/ @meneghimfabio

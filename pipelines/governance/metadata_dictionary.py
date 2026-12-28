@@ -74,6 +74,32 @@ DATASET_METADATA = {
             "data-domain": "analytics-executivo",
             "data-owner": "diretoria-c-level"
         }
+    },
+    "weathernext_silver": {
+        "description": (
+            "Camada Silver de previsões meteorológicas probabilísticas WeatherNext 3 (Google DeepMind) "
+            "para o território brasileiro (resoluções 0.1° ~11 km e 0.05° ~5 km, ensemble de 64 membros P10/P50/P90/média)."
+        ),
+        "labels": {
+            "dataplex-governed": "true",
+            "environment": "production",
+            "tier": "silver",
+            "data-domain": "clima-weathernext3",
+            "data-owner": "operacao-distribuicao-trading"
+        }
+    },
+    "ml_models": {
+        "description": (
+            "Camada de Feature Store e modelos preditivos nativos em BigQuery ML (LINEAR_REG e BOOSTED_TREE_REGRESSOR) "
+            "para quantificação do impacto climático de vento/chuva no DEC/FEC e previsão de carga líquida com MMGD."
+        ),
+        "labels": {
+            "dataplex-governed": "true",
+            "environment": "production",
+            "tier": "ml",
+            "data-domain": "bigquery-ml-clima",
+            "data-owner": "ciencia-dados-setor-eletrico"
+        }
     }
 }
 
@@ -603,6 +629,227 @@ TABLE_METADATA: Dict[str, Dict[str, Any]] = {
             "cmo_rs_mwh": "Custo marginal de suprimento em R$/MWh.",
             "despacho_termico_mw": "Potência térmica acionada por restrição de rede ou segurança energética (MW)."
         }
+    },
+
+    "weathernext_silver.previsao_horaria_br": {
+        "description": "Previsão horária probabilística WeatherNext 3 (0.1° ~11 km) para os polos elétricos do Brasil.",
+        "columns": {
+            "polo_id": "Identificador único do polo monitorado (distribuidora ou subsistema).",
+            "distribuidora": "Código regulatório da distribuidora ou subsistema.",
+            "subsistema": "Subsistema do SIN (SE_CO, S, NE, N).",
+            "sigla_uf": "Unidade Federativa do polo.",
+            "init_time": "Timestamp UTC de inicialização do modelo WeatherNext 3.",
+            "forecast_time": "Timestamp UTC alvo da previsão.",
+            "lead_hours": "Horizonte em horas à frente da inicialização (1 a 360).",
+            "vento_10m_p90_kmh": "Velocidade do vento a 10 metros no percentil 90 (km/h).",
+            "vento_100m_p90_kmh": "Velocidade do vento a 100 metros no percentil 90 (km/h).",
+            "irradiancia_solar_p50_wm2": "Irradiância solar descendente mediana na superfície (W/m²).",
+            "precipitacao_p90_mm": "Precipitação horária no percentil 90 (mm)."
+        }
+    },
+
+    "weathernext_silver.previsao_estacoes_5km_br": {
+        "description": "Previsão horária de alta resolução WeatherNext 3 (0.05° ~5 km) calibrada em estações para temperatura e ponto de orvalho.",
+        "columns": {
+            "polo_id": "Identificador do polo monitorado.",
+            "subsistema": "Subsistema do SIN.",
+            "init_time": "Timestamp UTC de inicialização.",
+            "forecast_time": "Timestamp UTC da previsão.",
+            "temp_5km_p90_c": "Temperatura do ar a 2 metros no percentil 90 (°C).",
+            "orvalho_5km_p90_c": "Ponto de orvalho a 2 metros no percentil 90 (°C).",
+            "indice_calor_5km_p90_c": "Sensação térmica / Índice de Calor derivado no P90 (°C)."
+        }
+    },
+
+    "gold_kpis.kpi_clima_risco_distribuicao": {
+        "description": "Matriz preditiva de Storm Readiness cruzando WeatherNext 3 (P90) com metas de DEC/FEC do PRODIST Módulo 8.",
+        "columns": {
+            "distribuidora": "Chave regulatória da distribuidora.",
+            "nome_concessionaria": "Nome comercial da concessionária.",
+            "sigla_uf": "Unidade Federativa principal.",
+            "subsistema": "Subsistema do SIN.",
+            "conjuntos_em_pressao": "Quantidade de conjuntos elétricos operando >= 90% da meta de DEC.",
+            "dec_apurado_horas": "DEC apurado recente (horas).",
+            "dec_limite_aneel_horas": "Meta regulatória anual de DEC (horas).",
+            "vento_10m_pico_p90_kmh": "Maior rajada prevista a 10m no horizonte 72h (P90 km/h).",
+            "chuva_acum_24h_p90_mm": "Chuva acumulada em 24h no percentil 90 (mm).",
+            "chuva_acum_72h_p90_mm": "Chuva acumulada em 72h no percentil 90 (mm).",
+            "indice_risco_climatico": "Score composto de risco climático-regulatório (0 a 100).",
+            "nivel_alerta": "Classificação preditiva: critico, alerta ou normal.",
+            "exposicao_dec_adicional_horas": "Exposição estimada de acréscimo ao DEC caso o evento P90 ocorra (horas).",
+            "impacto_componente_q_estimado_pct": "Pressão estimada sobre o Componente Q tarifário (%)."
+        },
+        "golden_queries": [
+            {
+                "title": "Distribuidoras com Maior Risco Climático de DEC nas Próximas 72h",
+                "sql": "SELECT distribuidora, sigla_uf, vento_10m_pico_p90_kmh, chuva_acum_72h_p90_mm, indice_risco_climatico, exposicao_dec_adicional_horas FROM `kpisetoreletrico.gold_kpis.kpi_clima_risco_distribuicao` ORDER BY indice_risco_climatico DESC LIMIT 10"
+            }
+        ]
+    },
+
+    "gold_kpis.kpi_clima_mmgd_carga_liquida": {
+        "description": "Projeção horária probabilística de geração solar MMGD (P10/P50/P90) e estresse térmico 5km por subsistema.",
+        "columns": {
+            "subsistema": "Subsistema do SIN.",
+            "forecast_time": "Timestamp UTC da previsão.",
+            "lead_hours": "Horizonte em horas à frente.",
+            "mmgd_geracao_p10_mw": "Geração solar MMGD prevista no cenário conservador P10 (MW).",
+            "mmgd_geracao_p50_mw": "Geração solar MMGD prevista no cenário mediano P50 (MW).",
+            "mmgd_geracao_p90_mw": "Geração solar MMGD prevista no cenário otimista P90 (MW).",
+            "temp_max_5km_p90_c": "Temperatura máxima 5km prevista no P90 (°C).",
+            "risco_rampa_vespertina": "Sinalizador de rampa crítica (calor >= 33.5°C entre 16h e 21h BRT)."
+        }
+    },
+
+    "gold_kpis.kpi_alertas_climaticos_preditivos": {
+        "description": "Alertas preditivos unificados WeatherNext 3 integráveis ao Centro de Alertas regulatório.",
+        "columns": {
+            "id": "Identificador único do alerta preditivo (ALT-WN3-*).",
+            "nivel": "Severidade: critico, alerta ou info.",
+            "modulo": "Módulo setorial impactado.",
+            "titulo": "Título executivo do alerta.",
+            "descricao": "Detalhamento quantitativo de impacto climático e regulatório.",
+            "origem": "Origem fixa 'climatico'.",
+            "horizonte_horas": "Horizonte da previsão (horas)."
+        }
+    },
+
+    "aneel_silver.usinas_siga_geo": {
+        "description": "Parque gerador brasileiro georreferenciado em operação comercial extraído do SIGA/ANEEL.",
+        "columns": {
+            "data_referencia": "Data de extração da base SIGA.",
+            "cod_ceg": "Código Único de Empreendimentos de Geração (CEG) da ANEEL.",
+            "nome_usina": "Denominação oficial da usina geradora.",
+            "tipo_geracao": "Fonte primária: EOL, UFV, UHE, UTE, PCH ou CGH.",
+            "sigla_uf": "Unidade Federativa de localização.",
+            "subsistema": "Subsistema do SIN (SE_CO, S, NE, N).",
+            "potencia_instalada_mw": "Potência fiscalizada/outorgada em Megawatts (MW).",
+            "latitude": "Latitude em graus decimais (WGS84).",
+            "longitude": "Longitude em graus decimais (WGS84)."
+        }
+    },
+
+    "operacao_sin.ena_bacias_diario": {
+        "description": "Energia Natural Afluente (ENA) diária verificada por Bacia Hidrográfica no ONS.",
+        "columns": {
+            "data_referencia": "Data da medição diária da ENA.",
+            "bacia_id": "Identificador canônico da bacia hidrográfica.",
+            "nom_bacia": "Nome oficial da bacia hidrográfica.",
+            "subsistema": "Subsistema predominante do SIN.",
+            "ena_mwmed": "Energia Natural Afluente em MW médios.",
+            "ena_percentual_mlt": "Percentual da Média de Longo Termo histórica (% MLT)."
+        }
+    },
+
+    "gold_kpis.kpi_previsao_renovavel_curtailment": {
+        "description": "Previsão física horária P10/P50/P90 de geração eólica/solar por complexo SIGA e exposição ao curtailment ONS.",
+        "columns": {
+            "complexo_id": "Identificador do complexo eólico ou solar.",
+            "nome": "Nome do complexo renovável.",
+            "fonte": "EOL ou UFV.",
+            "subsistema": "Subsistema do SIN.",
+            "geracao_media_p50_mw": "Geração média esperada P50 no horizonte 72h (MW).",
+            "geracao_pico_p90_mw": "Geração de pico no percentil P90 (MW).",
+            "curtailment_previsto_pct": "Percentual de corte estimado por saturação de escoamento (%).",
+            "cod_razao_predominante": "Razão ONS predominante: REL, CNF ou ENE.",
+            "receita_em_risco_rs_mil_dia": "Receita diária em risco valorada ao PLD (R$ mil/dia)."
+        }
+    },
+
+    "gold_kpis.kpi_hidrologia_bacias_weathernext": {
+        "description": "Projeção hidrológica D+7 por bacia combinando ENA verificada ONS com precipitação WeatherNext 3.",
+        "columns": {
+            "bacia_id": "Identificador canônico da bacia.",
+            "nom_bacia": "Nome da bacia hidrográfica.",
+            "ena_atual_pct_mlt": "ENA verificada atual (% MLT).",
+            "chuva_168h_p90_mm": "Precipitação acumulada prevista em 7 dias no P90 (mm).",
+            "ena_projetada_d7_p50_pct_mlt": "ENA projetada para D+7 no cenário P50 (% MLT).",
+            "tendencia_hidrologica": "Recuperação, Estável ou Depleção."
+        }
+    },
+
+    "gold_kpis.kpi_sati_stress_climatico_referencia": {
+        "description": "Multiplicadores climáticos por subsistema para stress-test determinístico de garantias CCEE no Agente SATI.",
+        "columns": {
+            "subsistema": "Subsistema do SIN.",
+            "pld_base_rs_mwh": "PLD de referência atual (R$/MWh).",
+            "temp_max_5km_p90_c": "Pico térmico 5 km previsto no P90 (°C).",
+            "fator_carga_p90": "Multiplicador de carga sob onda de calor P90.",
+            "fator_pld_p90": "Multiplicador de estresse de PLD no cenário P90."
+        }
+    },
+
+    "gold_kpis.kpi_bqml_modelos_metricas": {
+        "description": "Avaliação comparativa out-of-time (Linear Regression vs XGBoost) dos modelos BigQuery ML de impacto climático no DEC e carga líquida.",
+        "columns": {
+            "model_name": "Nome único do modelo treinado no dataset ml_models.",
+            "target_domain": "Domínio alvo do modelo: dec_clima ou carga_liquida.",
+            "model_type": "Algoritmo BigQuery ML (LINEAR_REG ou BOOSTED_TREE_REGRESSOR).",
+            "mean_absolute_error": "Erro médio absoluto (MAE) na amostra de validação cronológica.",
+            "root_mean_squared_error": "Raiz do erro quadrático médio (RMSE) para seleção do campeão.",
+            "r2_score": "Coeficiente de determinação (R²) na validação cronológica.",
+            "median_absolute_error": "Mediana do erro absoluto (MedAE) na validação.",
+            "is_champion": "Indica se o modelo venceu a comparação no respectivo domínio.",
+            "trained_at": "Timestamp UTC do último retreinamento."
+        },
+        "golden_queries": [
+            {
+                "title": "Comparativo de Performance dos Modelos BigQuery ML (Linear vs XGBoost)",
+                "sql": "SELECT model_name, target_domain, model_type, mean_absolute_error, root_mean_squared_error, r2_score, is_champion FROM `kpisetoreletrico.gold_kpis.kpi_bqml_modelos_metricas` ORDER BY target_domain ASC, root_mean_squared_error ASC"
+            }
+        ]
+    },
+
+    "gold_kpis.kpi_bqml_feature_importance": {
+        "description": "Atribuições globais (Explainable AI / ML.GLOBAL_EXPLAIN) das variáveis climáticas e operacionais nos modelos XGBoost.",
+        "columns": {
+            "model_name": "Nome do modelo XGBoost explicado.",
+            "target_domain": "Domínio alvo (dec_clima ou carga_liquida).",
+            "feature": "Nome da feature climática ou regulatória explicativa.",
+            "attribution": "Magnitude média da contribuição da feature na predição.",
+            "rank_importancia": "Ranking decrescente de relevância dentro do modelo."
+        }
+    },
+
+    "gold_kpis.kpi_bqml_previsao_dec_clima": {
+        "description": "Inferência BigQuery ML XGBoost do impacto esperado de eventos WeatherNext 3 (P50 vs P90) no DEC mensal e compensações das distribuidoras.",
+        "columns": {
+            "distribuidora": "Identificador padronizado da distribuidora.",
+            "nome_concessionaria": "Nome completo da concessionária.",
+            "sigla_uf": "Unidade Federativa de atuação.",
+            "subsistema": "Subsistema do SIN (SE_CO, S, NE, N).",
+            "vento_10m_p90_kmh": "Rajada máxima prevista a 10m no cenário P90 (km/h).",
+            "chuva_72h_p90_mm": "Precipitação acumulada 72h prevista no cenário P90 (mm).",
+            "dec_atual_horas": "DEC apurado histórico mais recente (horas).",
+            "dec_limite_aneel_horas": "Limite anual regulatório homologado pela ANEEL (horas).",
+            "dec_previsto_p50_horas": "DEC mensal previsto pelo modelo XGBoost no cenário P50 (horas).",
+            "dec_previsto_p90_horas": "DEC mensal previsto pelo modelo XGBoost sob estresse P90 (horas).",
+            "delta_dec_p90_horas": "Agravamento adicional de DEC atribuível ao cenário P90 vs P50 (horas).",
+            "impacto_compensacao_p90_rs_mm": "Pressão financeira estimada de compensação ao consumidor (R$ MM).",
+            "init_time": "Timestamp de inicialização da rodada WeatherNext 3."
+        },
+        "golden_queries": [
+            {
+                "title": "Distribuidoras com Maior Agravamento P90 de DEC Previsto pelo BigQuery ML",
+                "sql": "SELECT distribuidora, nome_concessionaria, subsistema, dec_previsto_p50_horas, dec_previsto_p90_horas, delta_dec_p90_horas, impacto_compensacao_p90_rs_mm FROM `kpisetoreletrico.gold_kpis.kpi_bqml_previsao_dec_clima` ORDER BY delta_dec_p90_horas DESC LIMIT 10"
+            }
+        ]
+    },
+
+    "gold_kpis.kpi_bqml_previsao_carga_liquida": {
+        "description": "Previsão horária de carga líquida sistêmica via BigQuery ML XGBoost cruzando demanda, calor 5km e irradiância solar (P50 vs P90).",
+        "columns": {
+            "subsistema": "Subsistema do SIN (SE_CO, S, NE, N).",
+            "forecast_time": "Timestamp UTC da previsão horária.",
+            "lead_hours": "Horizonte de antecedência em horas.",
+            "carga_liquida_p50_mw": "Carga líquida prevista no cenário mediano P50 (MW).",
+            "carga_liquida_p90_mw": "Carga líquida prevista sob calor P90 e queda de geração solar MMGD P10 (MW).",
+            "delta_carga_p90_mw": "Exposição adicional de carga líquida entre P90 e P50 (MW).",
+            "temp_max_5km_p90_c": "Temperatura máxima a 5 km prevista no P90 (°C).",
+            "irradiancia_p50_wm2": "Irradiância solar descendente P50 (W/m²).",
+            "risco_rampa_critica": "Indicador booleano de rampa crítica de carga vespertina/noturna.",
+            "init_time": "Timestamp de inicialização WeatherNext 3."
+        }
     }
 }
 
@@ -666,5 +913,40 @@ METRICS_CATALOG = {
         "unit": "R$/MWh",
         "regulator": "ONS",
         "description": "Custo por unidade de energia para atender um acréscimo de demanda no sistema elétrico mantendo os níveis de confiabilidade."
+    },
+    "indice_risco_climatico_prodist": {
+        "name": "Índice de Risco Climático PRODIST (WeatherNext 3)",
+        "formula": "MIN(100, severidade_vento_10m_p90 + severidade_chuva_24h_72h_p90 + vulnerabilidade_dec_aneel)",
+        "unit": "Score (0 a 100)",
+        "regulator": "ANEEL / WeatherNext 3",
+        "description": "Indicador preditivo que combina exposição meteorológica extrema (P90) com a folga regulatória de DEC da distribuidora."
+    },
+    "geracao_mmgd_prevista_p50": {
+        "name": "Geração Solar MMGD Prevista (P10/P50/P90)",
+        "formula": "potencia_instalada_mw * (irradiancia_solar_wm2 / 1000.0) * 0.78",
+        "unit": "Megawatts (MW)",
+        "regulator": "ANEEL SISGD / WeatherNext 3",
+        "description": "Estimativa física horária de geração distribuída fotovoltaica baseada em irradiância solar descendente probabilística."
+    },
+    "var_climatico_garantias_sati": {
+        "name": "VaR Climático de Garantias Financeiras CCEE (SATI P90 vs P50)",
+        "formula": "aporte_requerido_p90_brl - aporte_requerido_p50_brl",
+        "unit": "R$ (BRL)",
+        "regulator": "CCEE / SAP TRM",
+        "description": "Diferença determinística de necessidade de garantia financeira no MCP entre o cenário climático severo (P90) e o cenário mediano (P50)."
+    },
+    "impacto_dec_bqml_p90": {
+        "name": "Agravamento Climático de DEC P90 (BigQuery ML XGBoost)",
+        "formula": "ML.PREDICT(bqml_dec_xgboost, P90) - ML.PREDICT(bqml_dec_xgboost, P50)",
+        "unit": "Horas",
+        "regulator": "ANEEL PRODIST / BQML",
+        "description": "Estimativa não-linear aprendida via Gradient Boosted Trees do acréscimo de duração de interrupções em eventos de vento e chuva P90."
+    },
+    "carga_liquida_bqml_p90": {
+        "name": "Carga Líquida sob Estresse Térmico e Nuvem P90 (BigQuery ML)",
+        "formula": "ML.PREDICT(bqml_carga_liquida_xgboost, temp_P90, irr_P10)",
+        "unit": "Megawatts (MW)",
+        "regulator": "ONS / ANEEL MMGD / BQML",
+        "description": "Demanda líquida sistêmica descontada da geração fotovoltaica MMGD quando há simultaneidade de onda de calor P90 e cobertura de nuvens P10."
     }
 }

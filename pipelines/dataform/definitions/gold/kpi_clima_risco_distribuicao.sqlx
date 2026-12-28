@@ -1,0 +1,104 @@
+config {
+  type: "table",
+  schema: "gold_kpis",
+  name: "kpi_clima_risco_distribuicao",
+  description: "Cruzamento preditivo de risco climático (WeatherNext 3 P90: vento 10m e precipitação 24h/72h) com conformidade DEC/FEC e conjuntos elétricos da ANEEL.",
+  tags: ["gold", "weathernext3", "prodist", "bi_engine"]
+}
+
+WITH conjuntos_pressao AS (
+  SELECT
+    distribuidora,
+    COUNT(DISTINCT CASE WHEN (dec_apurado_horas / NULLIF(dec_limite_aneel_horas, 0)) >= 0.90 THEN cod_conjunto END) AS conjuntos_em_pressao
+  FROM
+    `${ref("aneel_silver", "dec_fec_conjuntos")}`
+  WHERE
+    data_referencia = (SELECT MAX(data_referencia) FROM `${ref("aneel_silver", "dec_fec_conjuntos")}`)
+  GROUP BY
+    distribuidora
+),
+clima_agg AS (
+  SELECT
+    distribuidora,
+    ANY_VALUE(subsistema) AS subsistema,
+    MAX(init_time) AS init_time,
+    ROUND(MAX(CASE WHEN lead_hours <= 72 THEN vento_10m_p90_kmh END), 1) AS vento_10m_pico_p90_kmh,
+    ROUND(SUM(CASE WHEN lead_hours <= 24 THEN precipitacao_p90_mm ELSE 0.0 END), 1) AS chuva_acum_24h_p90_mm,
+    ROUND(SUM(CASE WHEN lead_hours <= 72 THEN precipitacao_p90_mm ELSE 0.0 END), 1) AS chuva_acum_72h_p90_mm,
+    ARRAY_AGG(forecast_time ORDER BY vento_10m_p90_kmh DESC LIMIT 1)[OFFSET(0)] AS janela_pico_utc
+  FROM
+    `${ref("weathernext_silver", "previsao_horaria_br")}`
+  WHERE
+    polo_id LIKE "DIST-%"
+  GROUP BY
+    distribuidora
+),
+scored AS (
+  SELECT
+    d.distribuidora,
+    d.nome_concessionaria,
+    d.sigla_uf,
+    COALESCE(c.subsistema, "SE_CO") AS subsistema,
+    COALESCE(cp.conjuntos_em_pressao, 1) AS conjuntos_em_pressao,
+    d.dec_apurado_horas,
+    d.dec_limite_aneel_horas,
+    c.init_time,
+    c.vento_10m_pico_p90_kmh,
+    c.chuva_acum_24h_p90_mm,
+    c.chuva_acum_72h_p90_mm,
+    c.janela_pico_utc,
+    ROUND(
+      LEAST(100.0, GREATEST(0.0,
+        LEAST(40.0, GREATEST(0.0, (c.vento_10m_pico_p90_kmh - 30.0) * 0.85))
+        + LEAST(20.0, GREATEST(0.0, (c.chuva_acum_24h_p90_mm - 15.0) * 0.35))
+        + LEAST(10.0, GREATEST(0.0, (c.chuva_acum_72h_p90_mm - 35.0) * 0.12))
+        + LEAST(30.0, GREATEST(0.0, ((d.dec_apurado_horas / NULLIF(d.dec_limite_aneel_horas, 0)) - 0.70) * 60.0))
+      )),
+      1
+    ) AS indice_risco_climatico
+  FROM
+    `${ref("gold_kpis", "kpi_dec_fec_conformidade")}` d
+  JOIN
+    clima_agg c ON d.distribuidora = c.distribuidora
+  LEFT JOIN
+    conjuntos_pressao cp ON d.distribuidora = cp.distribuidora
+)
+SELECT
+  distribuidora,
+  nome_concessionaria,
+  sigla_uf,
+  subsistema,
+  conjuntos_em_pressao,
+  dec_apurado_horas,
+  dec_limite_aneel_horas,
+  init_time,
+  vento_10m_pico_p90_kmh,
+  chuva_acum_24h_p90_mm,
+  chuva_acum_72h_p90_mm,
+  janela_pico_utc,
+  indice_risco_climatico,
+  CASE
+    WHEN indice_risco_climatico >= 68.0 OR vento_10m_pico_p90_kmh >= 65.0 OR chuva_acum_24h_p90_mm >= 60.0 THEN "critico"
+    WHEN indice_risco_climatico >= 42.0 OR vento_10m_pico_p90_kmh >= 48.0 OR chuva_acum_24h_p90_mm >= 35.0 THEN "alerta"
+    ELSE "normal"
+  END AS nivel_alerta,
+  ROUND(
+    (indice_risco_climatico / 100.0) * CASE
+      WHEN indice_risco_climatico >= 68.0 OR vento_10m_pico_p90_kmh >= 65.0 OR chuva_acum_24h_p90_mm >= 60.0 THEN 0.45
+      WHEN indice_risco_climatico >= 42.0 OR vento_10m_pico_p90_kmh >= 48.0 OR chuva_acum_24h_p90_mm >= 35.0 THEN 0.25
+      ELSE 0.08
+    END,
+    2
+  ) AS exposicao_dec_adicional_horas,
+  ROUND(
+    ((indice_risco_climatico / 100.0) * CASE
+      WHEN indice_risco_climatico >= 68.0 OR vento_10m_pico_p90_kmh >= 65.0 OR chuva_acum_24h_p90_mm >= 60.0 THEN 0.45
+      WHEN indice_risco_climatico >= 42.0 OR vento_10m_pico_p90_kmh >= 48.0 OR chuva_acum_24h_p90_mm >= 35.0 THEN 0.25
+      ELSE 0.08
+    END) * 0.22,
+    3
+  ) AS impacto_componente_q_estimado_pct
+FROM
+  scored
+ORDER BY
+  indice_risco_climatico DESC

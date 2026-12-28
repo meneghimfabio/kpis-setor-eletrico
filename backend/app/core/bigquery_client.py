@@ -1,5 +1,12 @@
 import logging
+import sys
+from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+_REPO_ROOT = str(Path(__file__).resolve().parents[3])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 from google.cloud import bigquery
 from google.auth.exceptions import DefaultCredentialsError
 from app.core.config import settings
@@ -349,12 +356,37 @@ class BigQueryManager:
                     if alerts:
                         source_mode = "bigquery_gold"
 
+                    # 5. Alertas Climáticos Preditivos (WeatherNext 3 Gold)
+                    try:
+                        sql_wn = f"""
+                        SELECT id, nivel, modulo, titulo, descricao, data_evento, origem, horizonte_horas, subsistema, probabilidade_referencia
+                        FROM `{self.project_id}.gold_kpis.kpi_alertas_climaticos_preditivos`
+                        ORDER BY CASE WHEN nivel = 'critico' THEN 1 WHEN nivel = 'alerta' THEN 2 ELSE 3 END
+                        """
+                        wn_rows = [dict(r) for r in self.client.query(sql_wn).result()]
+                        for w in wn_rows:
+                            w["origem"] = "climatico"
+                            alerts.append(w)
+                    except Exception:
+                        pass
+
                 except Exception as e:
                     logger.warning(f"Erro ao processar alertas regulatórios analíticos no BigQuery: {e}. Usando fallback.")
                     alerts = []
 
             if not alerts:
                 alerts = self._generate_analytical_seed_alerts()
+                for item in alerts:
+                    item.setdefault("origem", "regulatorio")
+                try:
+                    from pipelines.ingestion.weathernext3_br_ingestor import weathernext3_ingestor
+                    wn_payload = weathernext3_ingestor.get_fallback_domain_payload(horizon_hours=72)
+                    alerts.extend(wn_payload.get("predictive_alerts", []))
+                except Exception as e_wn:
+                    logger.warning(f"Aviso ao gerar alertas preditivos WeatherNext 3 fallback: {e_wn}")
+            else:
+                for item in alerts:
+                    item.setdefault("origem", "regulatorio")
 
             cache.set(cache_key, alerts)
             return alerts
@@ -691,9 +723,255 @@ class BigQueryManager:
                         }
                         source_mode = "bigquery_gold"
 
+                    # Complementa com Curtailment, GSF, ESS e Bandeiras reais da camada Silver mercado_ccee
+                    try:
+                        curt_rows = [dict(r) for r in self.client.query(
+                            f"SELECT subsistema, fonte, ROUND(energia_gerada_mwh/1000.0, 1) AS gerada_gwh, "
+                            f"ROUND(energia_cortada_mwh/1000.0, 1) AS cortada_gwh, taxa_curtailment_percentual AS taxa_curtailment_pct, "
+                            f"motivo_restricao AS motivo FROM `{self.project_id}.mercado_ccee.curtailment_renovaveis` "
+                            f"ORDER BY taxa_curtailment_percentual DESC LIMIT 10"
+                        ).result()]
+                        if curt_rows:
+                            for cr in curt_rows:
+                                mot = str(cr.get("motivo", ""))
+                                cr["cod_razao_principal"] = "REL" if "REL" in mot else ("CNF" if "CNF" in mot else "ENE")
+                            data["curtailment"] = curt_rows
+                    except Exception:
+                        pass
+
+                    try:
+                        gsf_rows = [dict(r) for r in self.client.query(
+                            f"SELECT FORMAT_DATE('%b/%y', mes_ano) AS mes, gsf_fator AS gsf, alerta_risco AS alerta "
+                            f"FROM `{self.project_id}.mercado_ccee.gsf_mensal` ORDER BY mes_ano ASC LIMIT 12"
+                        ).result()]
+                        if gsf_rows:
+                            data["gsf_historico"] = gsf_rows
+                    except Exception:
+                        pass
+
+                    try:
+                        ess_rows = [dict(r) for r in self.client.query(
+                            f"SELECT tipo_encargo AS tipo, valor_rs_milhoes AS valor_rs_mm "
+                            f"FROM `{self.project_id}.mercado_ccee.ess_encargos` ORDER BY valor_rs_milhoes DESC"
+                        ).result()]
+                        if ess_rows:
+                            tot_ess = round(sum(float(e.get("valor_rs_mm", 0.0)) for e in ess_rows), 1)
+                            for e in ess_rows:
+                                e["pct"] = round((float(e["valor_rs_mm"]) / max(tot_ess, 1.0)) * 100.0, 1)
+                            data["ess_encargos"] = {"total_mes_rs_mm": tot_ess, "categorias": ess_rows}
+                    except Exception:
+                        pass
+
+                    try:
+                        flag_rows = [dict(r) for r in self.client.query(
+                            f"SELECT bandeira_acionada AS bandeira, adicional_rs_kwh, justificativa_ons_ccee AS justificativa "
+                            f"FROM `{self.project_id}.mercado_ccee.bandeiras_tarifarias` ORDER BY mes_ano DESC LIMIT 1"
+                        ).result()]
+                        if flag_rows:
+                            data["bandeira_vigente"] = {
+                                "bandeira": flag_rows[0]["bandeira"],
+                                "adicional_rs_kwh": flag_rows[0]["adicional_rs_kwh"],
+                                "previsao_proximo_mes": f"{flag_rows[0]['bandeira']} (BigQuery Silver)",
+                                "justificativa": flag_rows[0].get("justificativa") or "Homologado ANEEL/CCEE",
+                            }
+                    except Exception:
+                        pass
+
+                elif domain == "weather_radar":
+                    sql_dist = f"""
+                    SELECT
+                      distribuidora, nome_concessionaria, sigla_uf, subsistema,
+                      conjuntos_em_pressao, dec_apurado_horas, dec_limite_aneel_horas,
+                      init_time, vento_10m_pico_p90_kmh, chuva_acum_24h_p90_mm,
+                      chuva_acum_72h_p90_mm, janela_pico_utc, indice_risco_climatico,
+                      nivel_alerta, exposicao_dec_adicional_horas, impacto_componente_q_estimado_pct
+                    FROM `{self.project_id}.gold_kpis.kpi_clima_risco_distribuicao`
+                    ORDER BY indice_risco_climatico DESC
+                    """
+                    dist_rows = [dict(r) for r in self.client.query(sql_dist).result()]
+
+                    sql_mmgd = f"""
+                    SELECT
+                      subsistema, init_time, forecast_time, lead_hours,
+                      mmgd_geracao_p10_mw, mmgd_geracao_p50_mw, mmgd_geracao_p90_mw,
+                      temp_max_5km_p90_c, indice_calor_5km_c, vento_100m_p90_kmh,
+                      risco_rampa_vespertina
+                    FROM `{self.project_id}.gold_kpis.kpi_clima_mmgd_carga_liquida`
+                    WHERE lead_hours <= 168
+                    ORDER BY forecast_time ASC
+                    """
+                    mmgd_rows = [dict(r) for r in self.client.query(sql_mmgd).result()]
+
+                    sql_alerts = f"""
+                    SELECT id, nivel, modulo, titulo, descricao, data_evento, origem, horizonte_horas, subsistema, probabilidade_referencia
+                    FROM `{self.project_id}.gold_kpis.kpi_alertas_climaticos_preditivos`
+                    """
+                    wn_alerts = [dict(r) for r in self.client.query(sql_alerts).result()]
+
+                    if dist_rows and mmgd_rows:
+                        from pipelines.ingestion.weathernext3_br_ingestor import weathernext3_ingestor
+                        base_fb = weathernext3_ingestor.get_fallback_domain_payload(horizon_hours=168)
+                        sub_summary = dict(base_fb.get("subsystems_summary", {}))
+                        for sub_id, sub_item in sub_summary.items():
+                            sub_dists = [d for d in dist_rows if d.get("subsistema") == sub_id]
+                            sub_mmgd = [m for m in mmgd_rows if m.get("subsistema") == sub_id]
+                            if sub_dists:
+                                sub_item["vento_10m_p90_kmh"] = max(float(d.get("vento_10m_pico_p90_kmh", 0.0)) for d in sub_dists)
+                                sub_item["chuva_72h_p90_mm"] = round(sum(float(d.get("chuva_acum_72h_p90_mm", 0.0)) for d in sub_dists) / len(sub_dists), 1)
+                                sub_item["indice_risco_climatico"] = max(float(d.get("indice_risco_climatico", 0.0)) for d in sub_dists)
+                                sub_item["nivel_alerta"] = "critico" if any(d.get("nivel_alerta") == "critico" for d in sub_dists) else ("alerta" if any(d.get("nivel_alerta") == "alerta" for d in sub_dists) else "normal")
+                            if sub_mmgd:
+                                sub_item["temp_max_5km_p90_c"] = max(float(m.get("temp_max_5km_p90_c", 0.0)) for m in sub_mmgd)
+                                sub_item["indice_calor_max_c"] = max(float(m.get("indice_calor_5km_c", 0.0)) for m in sub_mmgd)
+                                sub_item["vento_100m_p90_kmh"] = max(float(m.get("vento_100m_p90_kmh", 0.0)) for m in sub_mmgd)
+
+                        for d in dist_rows:
+                            if d.get("init_time"):
+                                d["init_time"] = str(d["init_time"])
+                            if d.get("janela_pico_utc"):
+                                d["janela_pico_utc"] = str(d["janela_pico_utc"])
+
+                        mmgd_series = []
+                        import pandas as _pd
+                        df_m = _pd.DataFrame(mmgd_rows)
+                        for lh, grp in df_m.groupby("lead_hours"):
+                            if int(lh) % 3 != 0 and int(lh) > 1:
+                                continue
+                            ft = _pd.Timestamp(grp["forecast_time"].iloc[0])
+                            mmgd_series.append({
+                                "lead_hours": int(lh),
+                                "forecast_label": ft.strftime("%d/%m %Hh"),
+                                "forecast_time": ft.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "mmgd_geracao_p10_mw": round(float(grp["mmgd_geracao_p10_mw"].sum()), 1),
+                                "mmgd_geracao_p50_mw": round(float(grp["mmgd_geracao_p50_mw"].sum()), 1),
+                                "mmgd_geracao_p90_mw": round(float(grp["mmgd_geracao_p90_mw"].sum()), 1),
+                                "temp_max_5km_p90_c": round(float(grp["temp_max_5km_p90_c"].max()), 1),
+                                "indice_calor_5km_c": round(float(grp["indice_calor_5km_c"].max()), 1),
+                                "risco_rampa_vespertina": bool(grp["risco_rampa_vespertina"].any()),
+                            })
+
+                        init_iso = str(dist_rows[0].get("init_time", base_fb.get("init_time")))
+                        data = {
+                            "init_time": init_iso,
+                            "horizon_hours": 168,
+                            "kpis_resumo": {
+                                "maior_rajada_10m_p90_kmh": max(float(d.get("vento_10m_pico_p90_kmh", 0.0)) for d in dist_rows),
+                                "maior_chuva_72h_p90_mm": max(float(d.get("chuva_acum_72h_p90_mm", 0.0)) for d in dist_rows),
+                                "pico_termico_5km_p90_c": max((float(s.get("temp_max_5km_p90_c", 0.0)) for s in sub_summary.values()), default=0.0),
+                                "distribuidoras_em_risco": sum(1 for d in dist_rows if d.get("nivel_alerta") in ("critico", "alerta")),
+                                "total_distribuidoras_monitoradas": len(dist_rows),
+                            },
+                            "subsystems_summary": sub_summary,
+                            "distribution_risk": dist_rows,
+                            "mmgd_forecast": mmgd_series,
+                            "predictive_alerts": wn_alerts,
+                        }
+                        source_mode = "bigquery_gold"
+
+                elif domain == "generation_hydro":
+                    ren_rows = [dict(r) for r in self.client.query(
+                        f"SELECT * FROM `{self.project_id}.gold_kpis.kpi_previsao_renovavel_curtailment` ORDER BY receita_em_risco_rs_mil_dia DESC"
+                    ).result()]
+                    basin_rows = [dict(r) for r in self.client.query(
+                        f"SELECT * FROM `{self.project_id}.gold_kpis.kpi_hidrologia_bacias_weathernext` ORDER BY capacidade_uhe_mw DESC"
+                    ).result()]
+                    sati_rows = [dict(r) for r in self.client.query(
+                        f"SELECT * FROM `{self.project_id}.gold_kpis.kpi_sati_stress_climatico_referencia` ORDER BY subsistema ASC"
+                    ).result()]
+                    siga_rows = []
+                    try:
+                        siga_rows = [dict(r) for r in self.client.query(
+                            f"SELECT cod_ceg, nome_usina, tipo_geracao, sigla_uf, subsistema, municipio, potencia_instalada_mw, latitude, longitude, fase "
+                            f"FROM `{self.project_id}.aneel_silver.usinas_siga_geo` ORDER BY potencia_instalada_mw DESC LIMIT 100"
+                        ).result()]
+                    except Exception:
+                        pass
+
+                    if ren_rows and basin_rows:
+                        from pipelines.ingestion.weathernext3_br_ingestor import weathernext3_ingestor
+                        fb_gen = weathernext3_ingestor.get_fallback_generation_hydro_payload(horizon_hours=72)
+                        for r in ren_rows:
+                            if r.get("init_time"):
+                                r["init_time"] = str(r["init_time"])
+                        for b in basin_rows:
+                            if b.get("init_time"):
+                                b["init_time"] = str(b["init_time"])
+                            if b.get("data_ena_ons"):
+                                b["data_ena_ons"] = str(b["data_ena_ons"])
+                        sati_map = {}
+                        for s in sati_rows:
+                            if s.get("weather_init_time"):
+                                s["weather_init_time"] = str(s["weather_init_time"])
+                            sati_map[s["subsistema"]] = s
+
+                        init_iso = str(ren_rows[0].get("init_time", fb_gen.get("init_time")))
+                        ren_series = fb_gen.get("renewable_series", [])
+                        data = {
+                            "init_time": init_iso,
+                            "horizon_hours": 72,
+                            "kpis_resumo": {
+                                "geracao_renovavel_pico_p50_mw": round(max((r["geracao_p50_mw"] for r in ren_series), default=0.0), 1),
+                                "curtailment_risco_p90_mwh_dia": round(sum(float(c.get("energia_em_risco_mwh_dia", 0.0)) for c in ren_rows), 1),
+                                "receita_risco_curtailment_rs_mil_dia": round(sum(float(c.get("receita_em_risco_rs_mil_dia", 0.0)) for c in ren_rows), 1),
+                                "chuva_media_bacias_7d_p90_mm": round(sum(float(b.get("chuva_168h_p90_mm", 0.0)) for b in basin_rows) / max(1, len(basin_rows)), 1),
+                                "complexos_em_alerta_curtailment": sum(1 for c in ren_rows if c.get("nivel_risco_curtailment") in ("critico", "alerta")),
+                            },
+                            "renewable_complexes": ren_rows,
+                            "renewable_series": ren_series,
+                            "hydro_basins": basin_rows,
+                            "sati_reference": sati_map or fb_gen.get("sati_reference", {}),
+                            "siga_plants": siga_rows,
+                        }
+                        source_mode = "bigquery_gold"
+
+                elif domain == "bqml_overview":
+                    metrics_rows = [dict(r) for r in self.client.query(
+                        f"SELECT model_name, target_domain, model_type, mean_absolute_error, root_mean_squared_error, r2_score, median_absolute_error, is_champion, CAST(trained_at AS STRING) AS trained_at "
+                        f"FROM `{self.project_id}.gold_kpis.kpi_bqml_modelos_metricas` ORDER BY target_domain ASC, root_mean_squared_error ASC"
+                    ).result()]
+                    fi_rows = [dict(r) for r in self.client.query(
+                        f"SELECT model_name, target_domain, feature, attribution, rank_importancia "
+                        f"FROM `{self.project_id}.gold_kpis.kpi_bqml_feature_importance` ORDER BY target_domain ASC, rank_importancia ASC"
+                    ).result()]
+                    dec_rows = [dict(r) for r in self.client.query(
+                        f"SELECT distribuidora, nome_concessionaria, sigla_uf, subsistema, vento_10m_p90_kmh, chuva_72h_p90_mm, dec_atual_horas, dec_limite_aneel_horas, dec_previsto_p50_horas, dec_previsto_p90_horas, delta_dec_p90_horas, impacto_compensacao_p90_rs_mm, CAST(init_time AS STRING) AS init_time "
+                        f"FROM `{self.project_id}.gold_kpis.kpi_bqml_previsao_dec_clima` ORDER BY delta_dec_p90_horas DESC"
+                    ).result()]
+                    cl_rows = [dict(r) for r in self.client.query(
+                        f"SELECT subsistema, CAST(forecast_time AS STRING) AS forecast_time, lead_hours, carga_liquida_p50_mw, carga_liquida_p90_mw, delta_carga_p90_mw, temp_max_5km_p90_c, irradiancia_p50_wm2, risco_rampa_critica, CAST(init_time AS STRING) AS init_time "
+                        f"FROM `{self.project_id}.gold_kpis.kpi_bqml_previsao_carga_liquida` WHERE MOD(lead_hours, 3) = 0 OR lead_hours = 1 ORDER BY subsistema ASC, lead_hours ASC"
+                    ).result()]
+                    if metrics_rows and dec_rows:
+                        data = {
+                            "modelos_metricas": metrics_rows,
+                            "feature_importance": fi_rows,
+                            "previsao_dec_clima": dec_rows,
+                            "previsao_carga_liquida": cl_rows,
+                        }
+                        source_mode = "bigquery_gold"
+
             except Exception as e:
                 logger.warning(f"Erro ao consultar Camada Gold para '{domain}': {e}. Mantendo dados de contingência.")
                 source_mode = "seed_fallback"
+
+        if domain == "weather_radar" and source_mode != "bigquery_gold":
+            from pipelines.ingestion.weathernext3_br_ingestor import weathernext3_ingestor
+            data = weathernext3_ingestor.get_fallback_domain_payload(horizon_hours=168)
+            source_mode = "weathernext3_fallback"
+
+        if domain == "generation_hydro" and source_mode != "bigquery_gold":
+            from pipelines.ingestion.weathernext3_br_ingestor import weathernext3_ingestor
+            from pipelines.ingestion.aneel_siga_ingestor import build_curated_siga_fallback
+            data = weathernext3_ingestor.get_fallback_generation_hydro_payload(horizon_hours=72)
+            data["siga_plants"] = build_curated_siga_fallback().to_dict(orient="records")
+            for p in data["siga_plants"]:
+                p["data_referencia"] = str(p["data_referencia"])
+            source_mode = "weathernext3_fallback"
+
+        if domain == "bqml_overview" and source_mode != "bigquery_gold":
+            from pipelines.ml.bqml_climate_models import get_fallback_bqml_overview
+            data = get_fallback_bqml_overview()
+            source_mode = "bqml_fallback"
 
         # Garantir kpi_sin_resumo no modo fallback de operacao_sin
         if domain == "operacao_sin" and "kpi_sin_resumo" not in data:

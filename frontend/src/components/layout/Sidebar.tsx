@@ -10,7 +10,9 @@ import {
   DollarSign,
   AlertOctagon,
   Sparkles,
-  BookOpen
+  BookOpen,
+  CloudLightning,
+  Waves
 } from 'lucide-react';
 
 export type TabKey =
@@ -22,6 +24,9 @@ export type TabKey =
   | 'perdas_mmgd'
   | 'atendimento'
   | 'financeiro_proret'
+  | 'weather_radar'
+  | 'generation_hydro_sati'
+  | 'executive_copilot'
   | 'alerts'
   | 'project_story';
 
@@ -80,6 +85,24 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, alertC
       label: 'Financeiro & PRORET',
       icon: DollarSign,
       owner: 'CEO / CFO / Tarifas'
+    },
+    {
+      key: 'weather_radar' as TabKey,
+      label: 'Radar Climático (WN3)',
+      icon: CloudLightning,
+      owner: 'COO / CFO / Clima'
+    },
+    {
+      key: 'generation_hydro_sati' as TabKey,
+      label: 'Renováveis, Hidrologia & SATI',
+      icon: Waves,
+      owner: 'Mesa / Hidrologia / Tesouraria'
+    },
+    {
+      key: 'executive_copilot' as TabKey,
+      label: 'Copiloto C-Level & BQML',
+      icon: Sparkles,
+      owner: 'CEO / CFO / OKF + ML'
     },
     {
       key: 'alerts' as TabKey,

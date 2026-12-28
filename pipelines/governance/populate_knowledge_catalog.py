@@ -451,7 +451,7 @@ verified:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Povoamento Semântico do Google Cloud Knowledge Catalog")
     parser.add_argument("--project", default=os.getenv("GCP_PROJECT_ID", "kpisetoreletrico"), help="ID do Projeto GCP")
-    parser.add_argument("--datasets", default="gold_kpis,aneel_silver,mercado_ccee,operacao_sin", help="Lista de datasets separados por vírgula")
+    parser.add_argument("--datasets", default="gold_kpis,aneel_silver,mercado_ccee,operacao_sin,weathernext_silver,ml_models", help="Lista de datasets separados por vírgula")
     parser.add_argument("--location", default=os.getenv("GCP_REGION", "us-central1"), help="Região do Dataplex")
     parser.add_argument("--okf-out", default="pipelines/governance/okf_bundle", help="Diretório de saída do feixe OKF v0.2")
     parser.add_argument("--skip-profile", action="store_true", help="Ignora execução de data profile")

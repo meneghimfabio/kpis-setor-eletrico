@@ -14,6 +14,9 @@ from app.api.routes_atendimento import router as atendimento_router
 from app.api.routes_financeiro_proret import router as financeiro_proret_router
 from app.api.routes_alerts import router as alerts_router
 from app.api.routes_ingestion import router as ingestion_router
+from app.api.routes_weather_radar import router as weather_radar_router
+from app.api.routes_generation_hydro import router as generation_hydro_router
+from app.api.routes_copilot import router as copilot_router
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -43,6 +46,9 @@ app.include_router(atendimento_router, prefix=settings.API_V1_STR)
 app.include_router(financeiro_proret_router, prefix=settings.API_V1_STR)
 app.include_router(alerts_router, prefix=settings.API_V1_STR)
 app.include_router(ingestion_router, prefix=settings.API_V1_STR)
+app.include_router(weather_radar_router, prefix=settings.API_V1_STR)
+app.include_router(generation_hydro_router, prefix=settings.API_V1_STR)
+app.include_router(copilot_router, prefix=settings.API_V1_STR)
 
 @app.get("/health")
 def health_check():

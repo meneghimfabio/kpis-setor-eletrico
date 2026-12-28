@@ -1,0 +1,158 @@
+config {
+  type: "table",
+  schema: "gold_kpis",
+  name: "kpi_previsao_renovavel_curtailment",
+  description: "Previsão física horária de geração eólica/solar (P10/P50/P90) por complexo SIGA cruzada com limites de escoamento, curtailment ONS e PLD CCEE.",
+  tags: ["gold", "weathernext3", "siga", "curtailment", "bi_engine"]
+}
+
+WITH complexos_ref AS (
+  SELECT * FROM UNNEST([
+    STRUCT("REN-JOAO_CAMARA" AS polo_id, "JOAO_CAMARA" AS complexo_id, "Complexo Eólico João Câmara" AS nome, "EOL" AS fonte, 2450.0 AS potencia_base_mw, 1950.0 AS limite_escoamento_mw),
+    STRUCT("REN-SERRA_DO_MEL", "SERRA_DO_MEL", "Complexo Eólico Serra do Mel", "EOL", 1820.0, 1480.0),
+    STRUCT("REN-ARARIPE", "ARARIPE", "Complexo Eólico Chapada do Araripe", "EOL", 1680.0, 1350.0),
+    STRUCT("REN-CAMPO_FORMOSO", "CAMPO_FORMOSO", "Complexo Eólico Campo Formoso", "EOL", 2150.0, 1720.0),
+    STRUCT("REN-LAGOA_DOS_VENTOS", "LAGOA_DOS_VENTOS", "Complexo Eólico Lagoa dos Ventos", "EOL", 1960.0, 1550.0),
+    STRUCT("REN-ACARAU", "ACARAU", "Complexo Eólico Litoral Oeste (Acaraú)", "EOL", 1540.0, 1320.0),
+    STRUCT("REN-OSORIO", "OSORIO", "Complexo Eólico Osório / Litoral RS", "EOL", 1120.0, 980.0),
+    STRUCT("REN-JANAUBA", "JANAUBA", "Complexo Solar Janaúba / Norte MG", "UFV", 2850.0, 2400.0),
+    STRUCT("REN-BOM_JESUS_LAPA", "BOM_JESUS_LAPA", "Complexo Solar Bom Jesus da Lapa", "UFV", 1950.0, 1450.0),
+    STRUCT("REN-SAO_GONCALO", "SAO_GONCALO", "Complexo Solar São Gonçalo", "UFV", 1720.0, 1300.0)
+  ])
+),
+siga_sub_totais AS (
+  SELECT
+    subsistema,
+    tipo_geracao,
+    SUM(potencia_instalada_mw) AS siga_potencia_total_mw
+  FROM `${ref("aneel_silver", "usinas_siga_geo")}`
+  WHERE tipo_geracao IN ("EOL", "UFV")
+  GROUP BY subsistema, tipo_geracao
+),
+curt_hist AS (
+  SELECT
+    subsistema,
+    CASE WHEN LOWER(fonte) LIKE "%eol%" OR LOWER(fonte) LIKE "%eól%" THEN "EOL" ELSE "UFV" END AS tipo_geracao,
+    MAX(taxa_curtailment_percentual) AS hist_curt_pct,
+    ANY_VALUE(motivo_restricao) AS motivo_hist
+  FROM `${ref("mercado_ccee", "curtailment_renovaveis")}`
+  GROUP BY subsistema, tipo_geracao
+),
+hourly_calc AS (
+  SELECT
+    c.complexo_id,
+    c.polo_id,
+    c.nome,
+    c.fonte,
+    w.sigla_uf,
+    w.subsistema,
+    c.potencia_base_mw AS potencia_instalada_mw,
+    c.limite_escoamento_mw,
+    COALESCE(s.siga_potencia_total_mw, c.potencia_base_mw) AS siga_potencia_regional_mw,
+    w.init_time,
+    w.lead_hours,
+    w.vento_100m_p50_kmh,
+    w.vento_100m_p90_kmh,
+    w.irradiancia_solar_p10_wm2,
+    w.irradiancia_solar_p50_wm2,
+    w.irradiancia_solar_p90_wm2,
+    CASE
+      WHEN c.fonte = "EOL" THEN
+        c.potencia_base_mw * (
+          CASE
+            WHEN (w.vento_100m_p50_kmh / 3.6) < 3.0 OR (w.vento_100m_p50_kmh / 3.6) > 25.0 THEN 0.0
+            WHEN (w.vento_100m_p50_kmh / 3.6) >= 12.0 THEN 0.92
+            ELSE 0.92 * POW(((w.vento_100m_p50_kmh / 3.6) - 3.0) / 9.0, 3)
+          END
+        )
+      ELSE c.potencia_base_mw * LEAST(0.95, (GREATEST(0.0, w.irradiancia_solar_p50_wm2) / 1000.0) * 0.80)
+    END AS ger_p50_mw,
+    CASE
+      WHEN c.fonte = "EOL" THEN
+        c.potencia_base_mw * (
+          CASE
+            WHEN (w.vento_100m_p90_kmh / 3.6) < 3.0 OR (w.vento_100m_p90_kmh / 3.6) > 25.0 THEN 0.0
+            WHEN (w.vento_100m_p90_kmh / 3.6) >= 12.0 THEN 0.92
+            ELSE 0.92 * POW(((w.vento_100m_p90_kmh / 3.6) - 3.0) / 9.0, 3)
+          END
+        )
+      ELSE c.potencia_base_mw * LEAST(0.95, (GREATEST(0.0, w.irradiancia_solar_p90_wm2) / 1000.0) * 0.80)
+    END AS ger_p90_mw,
+    CASE
+      WHEN c.fonte = "EOL" THEN
+        0.65 * c.potencia_base_mw * (
+          CASE
+            WHEN (w.vento_100m_p50_kmh / 3.6) < 3.0 OR (w.vento_100m_p50_kmh / 3.6) > 25.0 THEN 0.0
+            WHEN (w.vento_100m_p50_kmh / 3.6) >= 12.0 THEN 0.92
+            ELSE 0.92 * POW(((w.vento_100m_p50_kmh / 3.6) - 3.0) / 9.0, 3)
+          END
+        )
+      ELSE c.potencia_base_mw * LEAST(0.95, (GREATEST(0.0, w.irradiancia_solar_p10_wm2) / 1000.0) * 0.80)
+    END AS ger_p10_mw
+  FROM `${ref("weathernext_silver", "previsao_horaria_br")}` w
+  JOIN complexos_ref c ON w.polo_id = c.polo_id
+  LEFT JOIN siga_sub_totais s ON w.subsistema = s.subsistema AND c.fonte = s.tipo_geracao
+  WHERE w.lead_hours <= 72
+),
+agg_complexo AS (
+  SELECT
+    h.complexo_id,
+    h.polo_id,
+    h.nome,
+    h.fonte,
+    h.sigla_uf,
+    h.subsistema,
+    h.potencia_instalada_mw,
+    h.limite_escoamento_mw,
+    MAX(h.siga_potencia_regional_mw) AS siga_potencia_regional_mw,
+    MAX(h.init_time) AS init_time,
+    ROUND(AVG(h.ger_p10_mw), 1) AS geracao_media_p10_mw,
+    ROUND(AVG(h.ger_p50_mw), 1) AS geracao_media_p50_mw,
+    ROUND(MAX(h.ger_p90_mw), 1) AS geracao_pico_p90_mw,
+    ROUND(MAX(h.vento_100m_p90_kmh), 1) AS vento_100m_pico_p90_kmh,
+    ROUND(MAX(h.irradiancia_solar_p50_wm2), 1) AS irradiancia_pico_p50_wm2,
+    ROUND(GREATEST(0.0, MAX(h.ger_p90_mw) - h.limite_escoamento_mw), 1) AS excedente_mw,
+    COALESCE(MAX(ch.hist_curt_pct), 4.5) AS hist_curt_pct,
+    CASE
+      WHEN MAX(ch.motivo_hist) LIKE "%REL%" THEN "REL"
+      WHEN MAX(ch.motivo_hist) LIKE "%CNF%" THEN "CNF"
+      ELSE "ENE"
+    END AS cod_razao_predominante,
+    COALESCE(MAX(pld.pld_rs_mwh), 69.0) AS pld_subsistema_rs_mwh
+  FROM hourly_calc h
+  LEFT JOIN curt_hist ch ON h.subsistema = ch.subsistema AND h.fonte = ch.tipo_geracao
+  LEFT JOIN `${ref("gold_kpis", "kpi_ccee_mercado_resumo")}` pld ON h.subsistema = pld.subsistema
+  GROUP BY
+    h.complexo_id, h.polo_id, h.nome, h.fonte, h.sigla_uf, h.subsistema, h.potencia_instalada_mw, h.limite_escoamento_mw
+)
+SELECT
+  complexo_id,
+  polo_id,
+  nome,
+  fonte,
+  sigla_uf,
+  subsistema,
+  potencia_instalada_mw,
+  limite_escoamento_mw,
+  siga_potencia_regional_mw,
+  init_time,
+  geracao_media_p10_mw,
+  geracao_media_p50_mw,
+  geracao_pico_p90_mw,
+  vento_100m_pico_p90_kmh,
+  irradiancia_pico_p50_wm2,
+  excedente_mw,
+  ROUND(LEAST(45.0, GREATEST(
+    CASE WHEN geracao_pico_p90_mw > 0 THEN (excedente_mw / geracao_pico_p90_mw) * 100.0 ELSE 0.0 END,
+    (hist_curt_pct * 0.65) + (CASE WHEN geracao_pico_p90_mw > 0 THEN (excedente_mw / geracao_pico_p90_mw) * 55.0 ELSE 0.0 END)
+  )), 1) AS curtailment_previsto_pct,
+  cod_razao_predominante,
+  ROUND((excedente_mw * 6.0) + (geracao_media_p50_mw * 24.0 * (hist_curt_pct / 100.0) * 0.65), 1) AS energia_em_risco_mwh_dia,
+  ROUND(((excedente_mw * 6.0) + (geracao_media_p50_mw * 24.0 * (hist_curt_pct / 100.0) * 0.65)) * pld_subsistema_rs_mwh / 1000.0, 1) AS receita_em_risco_rs_mil_dia,
+  CASE
+    WHEN excedente_mw > (limite_escoamento_mw * 0.15) OR hist_curt_pct >= 12.0 THEN "critico"
+    WHEN excedente_mw > 0.0 OR hist_curt_pct >= 6.0 THEN "alerta"
+    ELSE "normal"
+  END AS nivel_risco_curtailment
+FROM agg_complexo
+ORDER BY receita_em_risco_rs_mil_dia DESC

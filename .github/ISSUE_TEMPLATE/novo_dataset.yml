@@ -1,0 +1,67 @@
+name: "📊 Sugerir Novo Dataset de Dados Abertos"
+description: "Proponha uma nova fonte oficial de dados abertos do setor elétrico para integrar ao Lakehouse e ao Painel."
+title: "[Dataset]: "
+labels: ["enhancement", "open-data"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por colaborar com a comunidade de **Dados Abertos do Setor Elétrico**! ⚡
+        Preencha os campos abaixo para avaliarmos a integração deste dataset nas camadas Bronze ➔ Silver ➔ Gold.
+
+  - type: dropdown
+    id: orgao
+    attributes:
+      label: "Órgão / Instituição Pública de Origem"
+      options:
+        - "ANEEL (Agência Nacional de Energia Elétrica)"
+        - "ONS (Operador Nacional do Sistema Elétrico)"
+        - "CCEE (Câmara de Comercialização de Energia Elétrica)"
+        - "EPE (Empresa de Pesquisa Energética)"
+        - "MME (Ministério de Minas e Energia)"
+        - "CVM (Comissão de Valores Mobiliários)"
+        - "BCB (Banco Central do Brasil)"
+        - "Outro órgão público / fonte oficial"
+    validations:
+      required: true
+
+  - type: input
+    id: fonte_url
+    attributes:
+      label: "URL Oficial do Dataset / API"
+      placeholder: "https://dadosabertos.aneel.gov.br/dataset/..."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: formato
+    attributes:
+      label: "Formato Disponível"
+      options:
+        - "Parquet"
+        - "CSV / ZIP"
+        - "API REST / JSON (CKAN ou similar)"
+        - "Bucket S3 / Armazenamento Aberto"
+        - "Outro"
+    validations:
+      required: true
+
+  - type: textarea
+    id: kpis
+    attributes:
+      label: "Quais indicadores (KPIs) ou análises este dataset habilita?"
+      placeholder: "Ex.: Acompanhamento mensal de leilões de transmissão, expansão de baterias/armazenamento, etc."
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: licenca_lgpd
+    attributes:
+      label: "Critérios de Dados Abertos & Governança"
+      options:
+        - label: "Confirmo que a fonte é pública, oficial e de acesso aberto."
+          required: true
+        - label: "Confirmo que o dataset não contém dados pessoais identificáveis (PII / LGPD)."
+          required: true
+        - label: "Tenho interesse em ajudar a desenvolver o ingestor / PR deste dataset."
+          required: false

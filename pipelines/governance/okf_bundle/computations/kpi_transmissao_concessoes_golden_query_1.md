@@ -7,10 +7,10 @@ status: stable
 runtime: bigquery
 generated:
   by: agent/gcp_knowledge_catalog
-  at: 2026-10-02T20:30:20Z
+  at: 2026-12-28T13:12:37Z
 verified:
   by: human:diretoria.regulatoria@empresa.com.br
-  at: 2026-10-02T20:30:20Z
+  at: 2026-12-28T13:12:37Z
 ---
 
 # Transmissoras com Menor Taxa de Desconto de PVd sobre RAP

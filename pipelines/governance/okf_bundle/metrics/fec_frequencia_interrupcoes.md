@@ -6,10 +6,10 @@ tags: [metrica-regulatoria, aneel-(prodist-módulo-8)]
 status: stable
 generated:
   by: agent/gcp_knowledge_catalog
-  at: 2026-10-02T20:30:20Z
+  at: 2026-12-28T13:12:37Z
 verified:
   by: process:regulacao-setorial
-  at: 2026-10-02T20:30:20Z
+  at: 2026-12-28T13:12:37Z
 ---
 
 # Métrica: Frequência Equivalente de Interrupção por Unidade Consumidora (FEC)

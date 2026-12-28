@@ -1,0 +1,44 @@
+name: "🐛 Reportar Bug ou Divergência Regulatória"
+description: "Informe um erro na interface, API, pipeline de ingestão ou cálculo regulatório (PRODIST, PRORET, CCEE, ONS)."
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: "Área Afetada"
+      options:
+        - "Frontend / Painel Web (React)"
+        - "Backend / API (FastAPI)"
+        - "Cálculo Regulatório (PRODIST / PRORET / CCEE / REN 1.000)"
+        - "Pipeline de Ingestão / Dados Abertos (ANEEL / ONS / CVM)"
+        - "Documentação / Infraestrutura"
+    validations:
+      required: true
+
+  - type: textarea
+    id: descricao
+    attributes:
+      label: "Descrição do Problema"
+      placeholder: "Explique claramente o comportamento observado e o comportamento esperado."
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproducao
+    attributes:
+      label: "Passos para Reproduzir"
+      placeholder: |
+        1. Acesse a aba '...'
+        2. Selecione o filtro '...'
+        3. Observe o erro '...'
+    validations:
+      required: true
+
+  - type: textarea
+    id: referencia
+    attributes:
+      label: "Referência Regulatória ou Evidência (opcional)"
+      placeholder: "Link para resolução ANEEL, nota técnica, screenshot ou log (sem dados sensíveis)."
+    validations:
+      required: false

@@ -1,4 +1,15 @@
-import type { ProretInput, ProretResult } from '../types';
+import type {
+  BqmlOverviewResponse,
+  CopilotAskRequest,
+  CopilotAskResponse,
+  GenerationHydroOverview,
+  OkfCatalogResponse,
+  ProretInput,
+  ProretResult,
+  SatiStressTestInput,
+  SatiStressTestResult,
+  WeatherRadarOverview,
+} from '../types';
 
 const API_BASE = '/api/v1';
 
@@ -19,7 +30,55 @@ export const apiService = {
   getPerdasMmgdOverview: () => fetchJson<any>('/perdas-mmgd/overview'),
   getAtendimentoOverview: () => fetchJson<any>('/atendimento/overview'),
   getFinanceiroOverview: () => fetchJson<any>('/financeiro-proret/overview'),
-  getAlerts: () => fetchJson<any>('/alerts/'),
+  getAlerts: (origem?: string) => {
+    const query = origem && origem !== 'todos' ? `?origem=${encodeURIComponent(origem)}` : '';
+    return fetchJson<any>(`/alerts/${query}`);
+  },
+  getWeatherRadarOverview: (subsystem: string = 'SIN', horizonHours: number = 72) =>
+    fetchJson<WeatherRadarOverview>(`/weather-radar/overview?subsystem=${encodeURIComponent(subsystem)}&horizon_hours=${horizonHours}`),
+  getWeatherDistributionRisk: (subsystem: string = 'SIN') =>
+    fetchJson<any>(`/weather-radar/distribution-risk?subsystem=${encodeURIComponent(subsystem)}`),
+  getWeatherMmgdForecast: (subsystem: string = 'SIN', horizonHours: number = 72) =>
+    fetchJson<any>(`/weather-radar/mmgd-forecast?subsystem=${encodeURIComponent(subsystem)}&horizon_hours=${horizonHours}`),
+  getWeatherRadarAlerts: (subsystem: string = 'SIN') =>
+    fetchJson<any>(`/weather-radar/alerts?subsystem=${encodeURIComponent(subsystem)}`),
+  getWeatherNextIngestionStatus: () => fetchJson<any>('/ingestion/weathernext/status'),
+
+  getGenerationHydroOverview: (subsystem: string = 'SIN', horizonHours: number = 72) =>
+    fetchJson<GenerationHydroOverview>(
+      `/generation-hydro/overview?subsystem=${encodeURIComponent(subsystem)}&horizon_hours=${horizonHours}`,
+    ),
+
+  getSatiReference: (subsystem: 'SE_CO' | 'S' | 'NE' | 'N' = 'SE_CO') =>
+    fetchJson<any>(`/ccee/sati/reference?subsystem=${encodeURIComponent(subsystem)}`),
+
+  getBqmlOverview: () => fetchJson<BqmlOverviewResponse>('/copilot/ml-models/overview'),
+
+  getOkfCatalog: () => fetchJson<OkfCatalogResponse>('/copilot/okf/catalog'),
+
+  askCopilot: async (params: CopilotAskRequest): Promise<CopilotAskResponse> => {
+    const res = await fetch(`${API_BASE}/copilot/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    if (!res.ok) {
+      throw new Error(`Erro ao consultar Copiloto C-Level OKF: ${res.statusText}`);
+    }
+    return res.json();
+  },
+
+  runSatiStressTest: async (params: SatiStressTestInput): Promise<SatiStressTestResult> => {
+    const res = await fetch(`${API_BASE}/ccee/sati/stress-test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+    if (!res.ok) {
+      throw new Error(`Erro no Stress-Test Climático SATI: ${res.statusText}`);
+    }
+    return res.json();
+  },
   
   simulateProret: async (params: ProretInput): Promise<ProretResult> => {
     const res = await fetch(`${API_BASE}/financeiro-proret/simulate`, {

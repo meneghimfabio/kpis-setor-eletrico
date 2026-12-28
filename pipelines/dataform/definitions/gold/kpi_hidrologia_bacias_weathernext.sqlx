@@ -1,0 +1,91 @@
+config {
+  type: "table",
+  schema: "gold_kpis",
+  name: "kpi_hidrologia_bacias_weathernext",
+  description: "Cruzamento da ENA diária verificada por bacia (ONS) com precipitação acumulada 72h/168h P50/P90 do WeatherNext 3 e impacto estimado no GSF.",
+  tags: ["gold", "weathernext3", "ons", "hidrologia", "bi_engine"]
+}
+
+WITH latest_bacia AS (
+  SELECT
+    bacia_id,
+    nom_bacia,
+    subsistema,
+    ena_mwmed,
+    ena_percentual_mlt,
+    classificacao_hidrologica,
+    data_referencia,
+    ROW_NUMBER() OVER (PARTITION BY bacia_id ORDER BY data_referencia DESC) AS rn
+  FROM `${ref("operacao_sin", "ena_bacias_diario")}`
+),
+chuva_bacia AS (
+  SELECT
+    REPLACE(polo_id, "BACIA-", "") AS bacia_id,
+    MAX(init_time) AS init_time,
+    ROUND(SUM(CASE WHEN lead_hours <= 72 THEN precipitacao_p50_mm ELSE 0.0 END), 1) AS chuva_72h_p50_mm,
+    ROUND(SUM(CASE WHEN lead_hours <= 72 THEN precipitacao_p90_mm ELSE 0.0 END), 1) AS chuva_72h_p90_mm,
+    ROUND(SUM(CASE WHEN lead_hours <= 168 THEN precipitacao_p50_mm ELSE 0.0 END), 1) AS chuva_168h_p50_mm,
+    ROUND(SUM(CASE WHEN lead_hours <= 168 THEN precipitacao_p90_mm ELSE 0.0 END), 1) AS chuva_168h_p90_mm
+  FROM `${ref("weathernext_silver", "previsao_horaria_br")}`
+  WHERE polo_id LIKE "BACIA-%"
+  GROUP BY bacia_id
+),
+bacias_cap AS (
+  SELECT * FROM UNNEST([
+    STRUCT("PARANA" AS bacia_id, 24800.0 AS capacidade_uhe_mw),
+    STRUCT("GRANDE", 7650.0),
+    STRUCT("PARANAIBA", 6980.0),
+    STRUCT("IGUACU", 6840.0),
+    STRUCT("URUGUAI", 4620.0),
+    STRUCT("SAO_FRANCISCO", 10720.0),
+    STRUCT("TOCANTINS", 12450.0),
+    STRUCT("XINGU", 11233.0)
+  ])
+),
+joined AS (
+  SELECT
+    b.bacia_id,
+    b.nom_bacia,
+    b.subsistema,
+    COALESCE(cap.capacidade_uhe_mw, 5000.0) AS capacidade_uhe_mw,
+    b.data_referencia AS data_ena_ons,
+    b.ena_mwmed,
+    ROUND(b.ena_percentual_mlt, 1) AS ena_atual_pct_mlt,
+    b.classificacao_hidrologica,
+    c.init_time,
+    COALESCE(c.chuva_72h_p50_mm, 0.0) AS chuva_72h_p50_mm,
+    COALESCE(c.chuva_72h_p90_mm, 0.0) AS chuva_72h_p90_mm,
+    COALESCE(c.chuva_168h_p50_mm, 0.0) AS chuva_168h_p50_mm,
+    COALESCE(c.chuva_168h_p90_mm, 0.0) AS chuva_168h_p90_mm,
+    ROUND(GREATEST(30.0, b.ena_percentual_mlt - 6.5 + (COALESCE(c.chuva_168h_p50_mm, 0.0) * 0.04)), 1) AS ena_projetada_d7_p10_pct_mlt,
+    ROUND(GREATEST(35.0, LEAST(160.0, b.ena_percentual_mlt + ((COALESCE(c.chuva_168h_p50_mm, 0.0) - 30.0) * 0.18))), 1) AS ena_projetada_d7_p50_pct_mlt,
+    ROUND(GREATEST(35.0, LEAST(180.0, b.ena_percentual_mlt + ((COALESCE(c.chuva_168h_p90_mm, 0.0) - 20.0) * 0.22))), 1) AS ena_projetada_d7_p90_pct_mlt
+  FROM (SELECT * FROM latest_bacia WHERE rn = 1) b
+  LEFT JOIN chuva_bacia c ON b.bacia_id = c.bacia_id
+  LEFT JOIN bacias_cap cap ON b.bacia_id = cap.bacia_id
+)
+SELECT
+  bacia_id,
+  nom_bacia,
+  subsistema,
+  capacidade_uhe_mw,
+  data_ena_ons,
+  ena_mwmed,
+  ena_atual_pct_mlt,
+  classificacao_hidrologica,
+  init_time,
+  chuva_72h_p50_mm,
+  chuva_72h_p90_mm,
+  chuva_168h_p50_mm,
+  chuva_168h_p90_mm,
+  ena_projetada_d7_p10_pct_mlt,
+  ena_projetada_d7_p50_pct_mlt,
+  ena_projetada_d7_p90_pct_mlt,
+  CASE
+    WHEN ena_projetada_d7_p50_pct_mlt > ena_atual_pct_mlt + 2.0 THEN "Recuperação"
+    WHEN ena_projetada_d7_p50_pct_mlt < ena_atual_pct_mlt - 2.0 THEN "Depleção"
+    ELSE "Estável"
+  END AS tendencia_hidrologica,
+  ROUND((ena_projetada_d7_p50_pct_mlt - ena_atual_pct_mlt) * 0.0025, 3) AS impacto_gsf_estimado
+FROM joined
+ORDER BY capacidade_uhe_mw DESC
