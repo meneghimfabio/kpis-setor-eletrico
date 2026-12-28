@@ -53,7 +53,7 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Install backend dependencies
-        run: pip install --no-cache-dir -r backend/requirements.txt
+        run: pip install -r backend/requirements.txt
 
       - name: Verify Python syntax across backend and pipelines
         run: python -m compileall -q backend/app pipelines
@@ -63,8 +63,4 @@ jobs:
           PYTHONPATH: backend:.
           ENVIRONMENT: test
         run: |
-          python -m unittest \
-            backend/tests/test_ccee_guarantees.py \
-            backend/tests/test_sprint1_lakehouse.py \
-            backend/tests/test_ingestion_security.py \
-            -v
+          python -m unittest discover -s backend/tests -p "test_*.py" -v
